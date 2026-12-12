@@ -4,6 +4,7 @@
  * Same engine (smc.js) and drawings (overlay.js) as the live dashboard. */
 {
   const D = window.SMCDesk, { $, esc, fmt, toast, SYMS, NAMES } = D;
+  const LB = window.SMCLabels;
   const W5 = 600, W15 = 800;            // analysis windows (candles) — same for backtest and replay
   const API = 'https://fapi.binance.com';
   const ICON_OK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
@@ -154,33 +155,55 @@
         <span class="res ${s.r > 0 ? 'pos' : s.r < 0 ? 'neg' : ''}">${RES[s.res]}${s.r != null ? ` ${signed(s.r, 1)}R` : ''}</span></span>
       <span class="jt-mid num">Entry ${fmt(s.entry)}  SL ${fmt(s.sl)}  TP ${fmt(s.tp)}  RR 1:${s.rr.toFixed(1)}</span>
       <span class="jt-bot"><span class="tag ${s.kz ? 'full' : 'miss'}">${s.kz ? `ใน killzone ${s.kz}` : 'นอก killzone'}</span><span class="tag ${s.h1ok ? 'full' : 'miss'}">${s.h1ok ? '1H ตรงกัน' : '1H ไม่ตรง'}</span>
-        <button class="btn sm" data-i="${s.i}">ดูในกราฟ</button></span>
+        ${LB.summary(LB.fromSig(s))}<span class="lb-act"><button class="btn sm" data-lab="${n}">ติด label</button><button class="btn sm" data-i="${n}">ดูในกราฟ</button></span></span>
+      <div class="lb-slot" hidden></div>
     </li>`).join('') || '<li class="note">ไม่เจอ setup ที่ครบ 7 ข้อในช่วงนี้</li>';
   }
+  const sigAt = n => { const a = L.results.sigs; return a[a.length - 1 - n]; }; // list is newest first
   $('btList').addEventListener('click', e => {
-    const b = e.target.closest('button[data-i]'); if (!b) return;
-    setTab('rp'); openReplay(L.results.k, +b.dataset.i);
+    const v = e.target.closest('button[data-i]'), l = e.target.closest('button[data-lab]');
+    if (v) review(LB.fromSig(sigAt(+v.dataset.i)));
+    if (l) {
+      const slot = l.closest('li').querySelector('.lb-slot');
+      slot.hidden = !slot.hidden;
+      if (!slot.hidden) slot.innerHTML = LB.editorHTML(LB.fromSig(sigAt(+l.dataset.lab)));
+      l.textContent = slot.hidden ? 'ติด label' : 'ปิด';
+    }
+  });
+  $('btSaveAll').addEventListener('click', () => {
+    if (!L.results || !L.results.sigs.length) return toast('ยังไม่มีไม้ให้บันทึก', 'err');
+    const add = LB.saveMany(L.results.sigs.map(LB.fromSig));
+    toast(`บันทึกแล้ว ${L.results.sigs.length} ไม้ (ใหม่ ${add}) ดูได้ที่แท็บ Label`, 'ok');
   });
 
   // ---------- replay ----------
-  const rp = { k: null, d: null, cur: 0, tf: '5m', len: 0, view: '', trade: null, timer: null, lastKey: null, planLines: [], tradeLines: [] };
+  const rp = { k: null, d: null, cur: 0, tf: '5m', len: 0, view: '', trade: null, timer: null, lastKey: null, planLines: [], tradeLines: [],
+    review: null, draft: false, pick: null };   // review = label record drawn on the chart; draft = clicked by hand, not saved yet
   const chart = LightweightCharts.createChart($('rpChart'), SMCDraw.chartOptions());
   const series = chart.addCandlestickSeries(SMCDraw.candleOptions);
   const overlay = SMCDraw.attachOverlay(chart, series);
   const practice = (() => { try { return JSON.parse(localStorage.getItem('smc.practice')) || []; } catch { return []; } })();
   const savePractice = () => { try { localStorage.setItem('smc.practice', JSON.stringify(practice.slice(-300))); } catch { } };
 
-  async function openReplay(k, i) {
-    stopPlay();
+  // open the replay chart on a labelled trade: entry/exit markers + TP/SL boxes, a few candles after the exit
+  function review(rec) { setTab('rp', true); openReplay(rec.k, null, rec); }
+  async function openReplay(k, i, rec) {
+    stopPlay(); setPick(false);
     $('rpLoad').hidden = false; $('rpMsg').textContent = 'กำลังโหลดราคาย้อนหลัง…'; $('rpLoad').classList.remove('err'); $('rpLoad').querySelector('.spin').hidden = false;
     try {
-      const d = await load(k, Math.max(L.days, 7));
+      const age = rec ? Math.ceil((Date.now() / 1000 - rec.entryT) / 86400) + 1 : 0;
+      if (age > 60) throw new Error('ไม้นี้เก่ากว่า 60 วัน หน้าฝึกโหลดย้อนหลังได้ไม่เกิน 60 วัน');
+      const d = await load(k, Math.max(L.days, 7, age));
       if (rp.k !== k) $('rpDist').value = k === 'XAU' ? 5 : 300;
-      rp.k = k; rp.d = d; rp.trade = null; rp.lastKey = null;
+      rp.k = k; rp.d = d; rp.trade = null; rp.lastKey = null; rp.review = rec || null; rp.draft = false;
+      if (rec) {
+        const ei = lb(d.l, rec.entryT), xi = rec.exitT ? lb(d.l, rec.exitT) : ei + 30;
+        i = Math.min(d.l.length - 1, Math.max(W5, xi + 8, ei + 8));
+      }
       rp.cur = i == null ? Math.floor(W5 + 300 + Math.random() * (d.l.length - W5 - 600)) : i;
       $('rpPos').max = d.l.length - 1; $('rpPos').min = W5;
       $('rpLoad').hidden = true;
-      rpRender(true);
+      rpRender(true); paintReview();
     } catch (e) {
       $('rpLoad').classList.add('err'); $('rpLoad').querySelector('.spin').hidden = true;
       $('rpMsg').textContent = `โหลดไม่ได้: ${e.message}`;
@@ -196,16 +219,29 @@
     if (jump || view !== rp.view || bars.length < rp.len || bars.length > rp.len + 1) {
       series.setData(bars.map(bar));
       series.applyOptions({ priceFormat: { type: 'price', precision: rp.k === 'XAU' ? 2 : 1, minMove: rp.k === 'XAU' ? 0.01 : 0.1 } });
-      chart.timeScale().setVisibleLogicalRange({ from: bars.length - 130, to: bars.length + 14 });
+      // zoom: around the reviewed trade, otherwise the last ~130 candles. Again on the next frame, because the
+      // chart may have just become visible (it was in a hidden tab) and resizes after this call
+      let range = { from: bars.length - 130, to: bars.length + 14 };
+      const R = rp.review;
+      if (R) {
+        const sec = tf === '5m' ? 300 : 900, ix = t => SMCDraw.idxOf(bars, t - sec + 1);
+        const ei = ix(R.entryT), xi = R.exitT ? ix(R.exitT) : bars.length - 1;
+        range = { from: Math.max(0, ei - Math.max(50, (xi - ei) * 0.6)), to: Math.max(xi, bars.length - 1) + 12 };
+      }
+      chart.timeScale().setVisibleLogicalRange(range);
+      requestAnimationFrame(() => chart.timeScale().setVisibleLogicalRange(range));
       rp.view = view;
     } else if (bars.length === rp.len + 1) series.update(bar(bars[bars.length - 1]));
     rp.len = bars.length;
     const lay = D.cfg.layers;
-    series.setMarkers(lay.sweep ? SMCDraw.sweepMarkers(A, bars, off) : []);
-    overlay.set(SMCDraw.sceneFor({ A, E, bars, hbars: st.hWin, off, tf, L: lay }));
+    const scene = SMCDraw.sceneFor({ A, E, bars, hbars: st.hWin, off, tf, L: lay });
+    const marks = lay.sweep ? SMCDraw.sweepMarkers(A, bars, off) : [];
+    if (rp.review) drawReview(rp.review, bars, tf, scene, marks);
+    series.setMarkers(marks.sort((a, b) => a.time - b.time));
+    overlay.set(scene);
     // engine plan (thin dashed) and the practice trade (solid)
     rp.planLines.forEach(l => series.removePriceLine(l)); rp.planLines = [];
-    if (E.plan && !rp.trade) {
+    if (E.plan && !rp.trade && !rp.review) {
       const P = E.plan;
       rp.planLines.push(series.createPriceLine({ price: P.entry, color: 'rgba(255,255,255,.7)', lineWidth: 1, lineStyle: 2, title: 'แผน Entry' }));
       rp.planLines.push(series.createPriceLine({ price: P.sl, color: 'rgba(255,79,127,.8)', lineWidth: 1, lineStyle: 2, title: 'แผน SL' }));
@@ -239,7 +275,87 @@
       ? `ไม้ฝึก ${rp.trade.dir === 1 ? 'BUY' : 'SELL'} ${rp.trade.pending ? 'ตั้งรอเข้า (limit) ที่' : 'เข้าแล้วที่'} ${fmt(rp.trade.entry)} SL ${fmt(rp.trade.sl)} TP ${fmt(rp.trade.tp)} กดแท่งถัดไปเพื่อดูผล`
       : E.plan ? `ระบบมีแผน: Entry ${fmt(E.plan.entry)} SL ${fmt(E.plan.sl)} TP ${fmt(E.plan.tp)} RR 1:${E.plan.rr.toFixed(1)}` : 'ยังไม่มีแผนจากระบบ จะลองเข้าเองก็ได้';
     rp.E = E;
+    if (!rp.draft) $('rpReview').hidden = !rp.review;
     return E;
+  }
+  function drawReview(R, bars, tf, scene, marks) {
+    const sec = tf === '5m' ? 300 : 900, last = bars.length - 1;
+    const ix = t => SMCDraw.idxOf(bars, t - sec + 1);   // the chart candle that contains time t
+    if (!bars.length || R.entryT > bars[last].t + sec) return;   // entry not reached yet on this chart
+    const ei = ix(R.entryT), done = R.exitT != null && R.exitT <= bars[last].t + sec - 1;
+    const xi = done ? ix(R.exitT) : last, buy = R.dir === 1;
+    const G = 'rgba(20,176,122,.20)', Gs = 'rgba(60,220,160,.85)', Rf = 'rgba(228,0,70,.20)', Rs = 'rgba(255,90,140,.85)';
+    if (R.tp != null) scene.boxes.push({ i0: ei, i1: xi, top: Math.max(R.entry, R.tp), bot: Math.min(R.entry, R.tp), fill: G, stroke: Gs, label: 'TP', left: true, pri: 0 });
+    if (R.sl != null) scene.boxes.push({ i0: ei, i1: xi, top: Math.max(R.entry, R.sl), bot: Math.min(R.entry, R.sl), fill: Rf, stroke: Rs, label: 'SL', left: true, pri: 0 });
+    if (R.tp == null && R.exit != null && done) {   // hand-marked without TP: shade entry → exit by result
+      const win = (R.exit - R.entry) * R.dir >= 0;
+      scene.boxes.push({ i0: ei, i1: xi, top: Math.max(R.entry, R.exit), bot: Math.min(R.entry, R.exit), fill: win ? G : Rf, stroke: win ? Gs : Rs, pri: 0 });
+    }
+    scene.lines.push({ i0: ei, i1: xi, p: R.entry, col: '#ffffff', dash: [], text: `เข้า ${fmt(R.entry)}`, pri: 0, bold: true });
+    marks.push({ time: bars[ei].t + SMCDraw.TH, position: buy ? 'belowBar' : 'aboveBar', color: buy ? '#2fd99a' : '#ff4f7f', shape: buy ? 'arrowUp' : 'arrowDown', text: `เข้า ${buy ? 'BUY' : 'SELL'}` });
+    if (done) {
+      const o = LB.outcome(R), r = o.r ?? R.r, win = (o.move ?? r ?? 0) >= 0;
+      const txt = R.res === 'tp' ? `TP ${r != null ? (r > 0 ? '+' : '') + r.toFixed(1) + 'R' : ''}` : R.res === 'sl' ? 'SL -1R' : `ออก ${o.move != null ? (o.move > 0 ? '+' : '') + o.move.toFixed(2) : ''}`;
+      marks.push({ time: bars[xi].t + SMCDraw.TH, position: buy === win ? 'aboveBar' : 'belowBar', color: win ? '#2fd99a' : '#ff4f7f', shape: 'circle', text: txt });
+    }
+  }
+  function paintReview() {
+    const R = rp.review, card = $('rpReview');
+    card.hidden = !R;
+    if (!R) return;
+    const o = LB.outcome(R), r = o.r ?? R.r;
+    $('rvTitle').textContent = rp.draft ? 'จุดที่กดเอง (ยังไม่บันทึก)' : R.src === 'engine' ? 'ไม้จาก backtest' : 'จุดที่กดเอง';
+    $('rvInfo').textContent = `${R.dir === 1 ? 'BUY' : 'SELL'} เข้า ${fmt(R.entry)} ${when(R.entryT)}` +
+      (R.exit != null ? `\nออก ${fmt(R.exit)}${R.exitT ? ' ' + when(R.exitT) : ''}` : '\nยังไม่จบในข้อมูลที่มี') +
+      (R.sl != null ? `\nSL ${fmt(R.sl)}` : '') + (R.tp != null ? `  TP ${fmt(R.tp)}` : '') +
+      (o.move != null ? `\nผล ${signed(o.move)}${r != null ? ` (${signed(r, 2)}R)` : ''}` : '');
+    $('rvDraft').hidden = !rp.draft;
+    if (rp.draft) [...$('rvDir').children].forEach(b => b.classList.toggle('on', +b.dataset.k === R.dir));
+    $('rvEd').innerHTML = rp.draft ? '' : LB.editorHTML(R);
+  }
+  // ---------- hand-marked entry / exit ----------
+  const hint = t => { $('rpHint').hidden = !t; $('rpHint').textContent = t; };   // instructions on the chart, not a toast (a toast covers the chart on a phone)
+  function setPick(on) {
+    rp.pick = on ? { step: 'entry' } : null;
+    $('rpPick').classList.toggle('on', on); $('rpChart').classList.toggle('picking', on);
+    hint(on ? 'แตะแท่งที่จะเข้า ตรงระดับราคาที่ต้องการ' : '');
+    if (on) stopPlay();
+  }
+  // read taps straight from the browser: the chart's own click event drops the second of two quick clicks (it
+  // becomes a double-click). A tap = pointer released within 6 px of where it went down, so dragging still pans.
+  let down = null;
+  $('rpChart').addEventListener('pointerdown', e => { down = { x: e.clientX, y: e.clientY }; }, true);
+  $('rpChart').addEventListener('pointerup', e => {
+    if (!rp.pick || !down) return;
+    const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y); down = null;
+    if (moved > 6) return;
+    const r = $('rpChart').getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
+    onPick({ time: chart.timeScale().coordinateToTime(x), point: { x, y } });
+  }, true);
+  function onPick(p) {
+    if (!rp.pick || !rp.d || !p || p.time == null || !p.point) return;
+    const t = p.time - SMCDraw.TH, sec = rp.tf === '5m' ? 300 : 900;
+    const src = rp.tf === '5m' ? rp.d.l : rp.d.h, b = src[lb(src, t)];
+    if (!b || b.t !== t) return;
+    let price = series.coordinateToPrice(p.point.y);
+    if (price == null) return;
+    price = Math.min(b.h, Math.max(b.l, price));   // you can only trade inside the candle's range
+    price = Math.round(price * (rp.k === 'XAU' ? 100 : 10)) / (rp.k === 'XAU' ? 100 : 10);
+    if (rp.pick.step === 'entry') {
+      rp.pick = { step: 'exit', t, price };
+      rp.review = { id: `m|${Date.now()}`, src: 'manual', k: rp.k, tf: rp.tf, dir: 1, entryT: t, entry: price, sl: null, tp: null, exitT: null, exit: null, res: 'manual', r: null };
+      rp.draft = true; rpRender(false); paintReview();
+      hint('ได้จุดเข้าแล้ว แตะแท่งที่จะออก');
+      return;
+    }
+    if (t < rp.pick.t) return hint('จุดออกต้องอยู่แท่งเดียวกันหรือหลังจุดเข้า แตะใหม่');
+    const R = rp.review;
+    R.exitT = t + sec - 1; R.exit = price; R.dir = price >= R.entry ? 1 : -1;   // guess: the side that made money; change it below
+    const i = lb(rp.d.l, R.entryT), stE = stateAt(rp.d, Math.min(i, rp.d.l.length - 1), rp.k);
+    R.kz = SMCDraw.kzName(R.entryT); R.h1ok = h1Trend(rp.d, R.entryT) === R.dir; R.score = stE ? Object.values(stE.E.items).filter(v => v.ok).length : null;
+    setPick(false); rpRender(false); paintReview();
+    if (window.innerWidth < 900) $('rpReview').scrollIntoView({ behavior: 'smooth', block: 'start' });   // phone: the card is below the chart
+    toast('ได้จุดออกแล้ว เลือกฝั่ง ใส่ SL ถ้ามี แล้วกดบันทึก', 'info');
   }
   function step(n) {
     const d = rp.d; if (!d) return;
@@ -305,11 +421,13 @@
   }
 
   // ---------- wiring ----------
-  const tabs = { bt: 'labBt', rp: 'labRp' };
+  const tabs = { bt: 'labBt', rp: 'labRp', lb: 'labLb' };
   let paintTab;
-  function setTab(t) {
+  function setTab(t, quiet) {
     L.tab = t; Object.entries(tabs).forEach(([k, id]) => ($(id).hidden = k !== t)); if (paintTab) paintTab();
-    if (t === 'rp' && !rp.d) openReplay(L.sym, null);
+    if (t === 'rp' && !rp.d && !quiet) openReplay(L.sym, null);
+    if (t === 'lb') LB.render();
+    window.scrollTo(0, 0);
   }
   paintTab = seg('labTab', () => L.tab, setTab);
   seg('labSym', () => L.sym, v => { L.sym = v; if (L.tab === 'rp') openReplay(v, null); });
@@ -320,6 +438,32 @@
   $('rpNext12').addEventListener('click', () => step(12));
   $('rpBack').addEventListener('click', () => { if (rp.trade || rp.cur <= W5) return; rp.cur--; rpRender(true); });
   $('rpRand').addEventListener('click', () => { rp.trade = null; openReplay(L.sym, null); });
+  $('rpPick').addEventListener('click', () => {
+    if (rp.pick) { setPick(false); if (rp.draft) { rp.review = null; rp.draft = false; rpRender(false); paintReview(); } return; }
+    if (rp.trade) return toast('ปิดไม้ฝึกที่เปิดอยู่ก่อน', 'err');
+    rp.review = null; rp.draft = false; paintReview(); rpRender(false);
+    setPick(true);
+  });
+  $('rvClose').addEventListener('click', () => { setPick(false); rp.review = null; rp.draft = false; paintReview(); rpRender(false); });
+  $('rvRedo').addEventListener('click', () => { rp.review = null; rp.draft = false; paintReview(); rpRender(false); setPick(true); $('rpWrap').scrollIntoView({ behavior: 'smooth', block: 'center' }); });
+  $('rvDir').addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b || !rp.draft) return;
+    rp.review.dir = +b.dataset.k; rp.review.h1ok = h1Trend(rp.d, rp.review.entryT) === rp.review.dir;
+    rpRender(false); paintReview();
+  });
+  $('rvSl').addEventListener('input', () => {
+    if (!rp.draft) return;
+    const v = parseFloat($('rvSl').value); rp.review.sl = v > 0 ? v : null; rpRender(false); paintReview();
+  });
+  $('rvSave').addEventListener('click', () => {
+    const R = rp.review; if (!R || !rp.draft) return;
+    if (R.exit == null) return toast('ยังไม่ได้กดจุดออก', 'err');
+    if (R.sl != null && (R.dir === 1 ? R.sl >= R.entry : R.sl <= R.entry)) return toast(`SL ต้องอยู่${R.dir === 1 ? 'ต่ำกว่า' : 'สูงกว่า'}ราคาเข้าสำหรับ ${R.dir === 1 ? 'BUY' : 'SELL'}`, 'err');
+    R.r = LB.outcome(R).r;
+    rp.review = LB.upsert(R); rp.draft = false; $('rvSl').value = '';
+    paintReview(); rpRender(false);
+    toast('บันทึกจุดนี้แล้ว ติด label ต่อได้ด้านบน', 'ok');
+  });
   $('rpPos').addEventListener('change', () => { if (rp.trade) { toast('ยกเลิกไม้ฝึกที่เปิดอยู่แล้ว เพราะกระโดดเวลา', 'info'); rp.trade = null; } stopPlay(); rp.cur = +$('rpPos').value; rpRender(true); });
   $('rpPlay').addEventListener('click', () => {
     if (rp.timer) return stopPlay();
@@ -346,5 +490,6 @@
   [...$('labSym').children].forEach(x => x.classList.toggle('on', x.dataset.k === L.sym));
   renderPractice();
   setTab('bt');
-  window.SMCLab = { openReplay, runBacktest };
+  LB.onChange(() => { if (L.results && L.tab === 'bt') renderResults(); });
+  window.SMCLab = { openReplay, runBacktest, review };
 }

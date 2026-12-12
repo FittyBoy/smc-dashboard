@@ -151,10 +151,14 @@
       for (const b of scene.boxes) {
         const x0 = X(b.i0), y0 = Y(b.top), y1 = Y(b.bot);
         if (x0 == null || y0 == null || y1 == null || x0 > pw) continue;
-        ctx.fillStyle = b.fill; ctx.fillRect(x0, y0, pw - x0, y1 - y0);
+        // i1 = optional last candle of the box (trade boxes); without it the box runs to the right edge
+        const x1 = b.i1 == null ? pw : X(b.i1);
+        if (x1 == null || x1 < 0) continue;
+        const w = Math.max(x1 - x0, 3);
+        ctx.fillStyle = b.fill; ctx.fillRect(x0, y0, w, y1 - y0);
         if (b.stroke) {
           ctx.strokeStyle = b.stroke; ctx.lineWidth = 1; ctx.setLineDash(b.dash || []);
-          ctx.strokeRect(Math.round(x0) + 0.5, Math.round(y0) + 0.5, pw - x0, Math.round(y1 - y0));
+          ctx.strokeRect(Math.round(x0) + 0.5, Math.round(y0) + 0.5, w, Math.round(y1 - y0));
           ctx.setLineDash([]);
         }
       }
