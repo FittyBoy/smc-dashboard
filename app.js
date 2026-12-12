@@ -6,7 +6,7 @@
     XAU: { sym: 'XAUUSDT', name: 'ทอง XAUUSD', short: 'ทอง', minBuf: 0.5, gold: true, perLot: () => 100 },
     BTC: { sym: 'BTCUSDT', name: 'BTCUSD', short: 'BTC', minBuf: 15, gold: false, perLot: () => +cfg.btcCs || 1 },
   };
-  const LAYERS = ['struct', 'ob', 'fvg', 'eq', 'pd', 'sweep'];
+  const LAYERS = ['htf', 'struct', 'ob', 'fvg', 'eq', 'pd', 'lvl', 'kz', 'sweep'];
   const $ = id => document.getElementById(id);
   const esc = s => String(s).replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
   const fmt = x => (x == null || isNaN(x) ? '-' : SMC.fmt(x));
@@ -16,9 +16,18 @@
     get(k, d) { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } },
     set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { } },
   };
-  const cfg = Object.assign({ risk: 100, acct: 'cent', btcCs: 1, sound: true, alertForming: false, newsDay: '', tgToken: '', tgChat: '', view: 'XAU', tf: '5m', layers: {} }, store.get('smc.cfg', {}));
+  const cfg = Object.assign({ risk: 100, acct: 'cent', btcCs: 1, sound: true, alertForming: false, newsDay: '', tgToken: '', tgChat: '', view: 'XAU', tf: '5m', layers: {}, off: {} }, store.get('smc.cfg', {}));
   LAYERS.forEach(l => { if (cfg.layers[l] === undefined) cfg.layers[l] = true; });
   const alerted = store.get('smc.alerted', {});
+  // broker price = Binance price + offset (set in settings); the chart itself stays on Binance prices
+  const adj = (k, p) => (p == null ? null : p + (+cfg.off[k] || 0));
+  function lotFor(k, dist) {
+    const unit = cfg.acct === 'cent' ? 'USC' : 'USD';
+    const lot = dist > 0 ? Math.floor((+cfg.risk || 0) / (dist * SYMS[k].perLot()) * 100) / 100 : 0;
+    return lot >= 0.01
+      ? `เสี่ยง ${esc(cfg.risk)} ${unit} เปิดได้ไม่เกิน <b>${lot.toFixed(2)} lot</b>`
+      : `เงินเสี่ยง ${esc(cfg.risk)} ${unit} ไม่พอสำหรับ 0.01 lot ที่ SL นี้ <b>ข้ามไม้นี้</b>`;
+  }
   const save = () => store.set('smc.cfg', cfg);
 
   const S = { data: { XAU: {}, BTC: {} }, ev: {}, err: {}, conf: {}, lastSetLen: 0, firstT: 0, lastView: '' };
@@ -95,6 +104,55 @@
   const todayTH = () => thaiNow().toISOString().slice(0, 10);
   const newsToday = () => cfg.newsDay === todayTH();
 
+  // ---------- sessions & daily levels (New York clock, DST-safe) ----------
+  const nyParts = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit', hour: 'numeric', hourCycle: 'h23' });
+  const nyCache = new Map();
+  function ny(t) { // unix sec -> { h, ymd } in New York; offsets are whole hours, so cache per hour
+    const hk = Math.floor(t / 3600);
+    let v = nyCache.get(hk);
+    if (!v) {
+      const p = Object.fromEntries(nyParts.formatToParts(new Date(hk * 3600e3)).map(x => [x.type, x.value]));
+      v = { h: +p.hour, ymd: `${p.year}-${p.month}-${p.day}` };
+      if (nyCache.size > 5000) nyCache.clear();
+      nyCache.set(hk, v);
+    }
+    return v;
+  }
+  const tradingDay = t => ny(t + 7 * 3600).ymd; // forex day starts 17:00 New York
+  const kzName = t => { const h = ny(t).h; return h >= 2 && h < 5 ? 'London' : h >= 7 && h < 10 ? 'New York' : null; };
+  const inAsia = t => ny(t).h >= 20; // Asia range = 20:00-24:00 New York
+  function dailyLevels(bars) { // from 15m candles (incl. the live one): previous day high/low + latest Asia high/low
+    if (!bars || bars.length < 10) return [];
+    const days = [];
+    for (const b of bars) {
+      const d = tradingDay(b.t);
+      if (!days.length || days[days.length - 1].d !== d) days.push({ d, bars: [] });
+      days[days.length - 1].bars.push(b);
+    }
+    const hi = a => a.reduce((x, y) => (y.h > x.h ? y : x)), lo = a => a.reduce((x, y) => (y.l < x.l ? y : x));
+    const out = [], cur = days[days.length - 1].bars;
+    if (days.length > 1) {
+      const pv = days[days.length - 2].bars, H = hi(pv), L = lo(pv);
+      out.push({ name: 'PDH', price: H.h, t: H.t, swept: cur.some(b => b.h > H.h) });
+      out.push({ name: 'PDL', price: L.l, t: L.t, swept: cur.some(b => b.l < L.l) });
+    }
+    const asia = [];
+    for (let i = bars.length - 1; i >= Math.max(0, bars.length - 200); i--) {
+      if (inAsia(bars[i].t)) asia.unshift(bars[i]); else if (asia.length) break;
+    }
+    if (asia.length) {
+      const end = asia[asia.length - 1].t, rest = bars.filter(b => b.t > end), H = hi(asia), L = lo(asia);
+      out.push({ name: 'Asia H', price: H.h, t: H.t, swept: rest.some(b => b.h > H.h) });
+      out.push({ name: 'Asia L', price: L.l, t: L.t, swept: rest.some(b => b.l < L.l) });
+    }
+    return out;
+  }
+  function idxOf(bars, t) { // first candle at or after time t
+    let a = 0, b = bars.length - 1;
+    while (a < b) { const m = (a + b) >> 1; if (bars[m].t < t) a = m + 1; else b = m; }
+    return a;
+  }
+
   // ---------- chart ----------
   const chart = LightweightCharts.createChart($('chart'), {
     autoSize: true,
@@ -160,7 +218,8 @@
       }
       planKey = pk;
     }
-    buildScene(A);
+    $('layers').querySelector('[data-l=htf]').hidden = tf !== '5m';
+    buildScene(A, E, k, tf);
     renderPanel();
   }
 
@@ -169,9 +228,40 @@
   // so they stay glued to price while zooming / scrolling. The scene is built once per data update (bar index + price);
   // the renderer only converts it to pixels.
   const FONT = '"Leelawadee UI","Segoe UI",sans-serif';
-  let scene = { boxes: [], lines: [], marks: [] };
-  function buildScene(A) {
-    const L = cfg.layers, boxes = [], lines = [], marks = [];
+  let scene = { boxes: [], lines: [], marks: [], bands: [] };
+  function buildScene(A, E, k, tf) {
+    const L = cfg.layers, boxes = [], lines = [], marks = [], bands = [];
+    const bars = S.data[k][tf], at = t => idxOf(bars, t);
+    // killzone shading
+    if (L.kz) {
+      let cur = null;
+      bars.forEach((b, i) => {
+        const n = kzName(b.t);
+        if (!n) return;
+        if (cur && cur.name === n && cur.i1 === i - 1) cur.i1 = i;
+        else bands.push(cur = { name: n, i0: i, i1: i });
+      });
+    }
+    // 15m zones on the 5m chart (dashed, faint): where the bias says to look
+    if (tf === '5m' && L.htf) {
+      const H = E.H, hb = S.data[k]['15m'], R = H.range;
+      if (R.top != null && R.btm != null && hb[Math.min(R.topIdx, R.btmIdx)]) {
+        const i0 = at(hb[Math.min(R.topIdx, R.btmIdx)].t), span = R.top - R.btm;
+        boxes.push({ i0, top: R.top, bot: R.top - 0.05 * span, fill: 'rgba(228,0,70,.07)', stroke: 'rgba(255,90,140,.55)', dash: [6, 4], label: '15m Premium', pri: 4 });
+        boxes.push({ i0, top: R.btm + 0.05 * span, bot: R.btm, fill: 'rgba(20,176,122,.07)', stroke: 'rgba(60,220,160,.55)', dash: [6, 4], label: '15m Discount', pri: 4 });
+        lines.push({ i0, i1: null, p: H.eq, col: 'rgba(255,255,255,.6)', dash: [8, 5], text: '15m Equilibrium', at: 'right', pri: 3, lcol: '#e3e8f6' });
+      }
+      const hob = (list, n) => [1, -1].forEach(d => list.filter(o => o.dir === d && o.mitigated === null).slice(-n).forEach(o => {
+        if (!hb[o.idx]) return;
+        boxes.push({ i0: at(hb[o.idx].t), top: o.top, bot: o.bottom, fill: d === 1 ? 'rgba(20,176,122,.09)' : 'rgba(228,0,70,.09)', stroke: d === 1 ? 'rgba(60,220,160,.8)' : 'rgba(255,90,140,.8)', dash: [6, 4], label: '15m OB', left: true, pri: 3 });
+      }));
+      hob(H.swing.obs, 2); hob(H.internal.obs, 1);
+    }
+    // previous day high/low + Asia high/low (liquidity that often gets swept)
+    if (L.lvl) dailyLevels(S.data[k]['15m']).forEach(v => lines.push({
+      i0: at(v.t), i1: null, p: v.price, col: v.swept ? 'rgba(180,170,230,.45)' : '#b9a6ff', dash: v.swept ? [2, 4] : [7, 3], width: 1.5,
+      text: v.swept ? `${v.name} (กวาดแล้ว)` : v.name, at: 'right', pri: 3, lcol: v.swept ? '#8e98bd' : '#d9ccff',
+    }));
     const R = A.range;
     if (L.pd && R.top != null && R.btm != null) {
       const i0 = Math.min(R.topIdx, R.btmIdx), span = R.top - R.btm;
@@ -194,16 +284,27 @@
       A.internal.events.slice(-6).forEach(e => lines.push({ i0: e.from, i1: e.to, p: e.level, col: e.dir === 1 ? '#2fd99a' : '#ff4f7f', dash: [4, 3], text: e.type, pri: 2 }));
       A.swing.events.slice(-6).forEach(e => lines.push({ i0: e.from, i1: e.to, p: e.level, col: e.dir === 1 ? '#2fd99a' : '#ff4f7f', dash: [], text: e.type, bold: true, pri: 0 }));
     }
-    scene = { boxes, lines, marks };
+    scene = { boxes, lines, marks, bands };
     overlay.update();
   }
   const X = i => chart.timeScale().logicalToCoordinate(i), Y = p => series.priceToCoordinate(p);
-  function drawBoxes(ctx, pw) {
+  function drawBoxes(ctx, pw, ph) {
+    for (const s of scene.bands) {
+      const a = X(s.i0), z = X(s.i1); // logical -> pixel only accepts whole bars, so pad half a bar by hand
+      if (a == null || z == null || z < 0 || a > pw) continue;
+      const half = s.i1 > s.i0 ? (z - a) / (s.i1 - s.i0) / 2 : 3;
+      ctx.fillStyle = s.name === 'New York' ? 'rgba(110,140,255,.15)' : 'rgba(255,255,255,.07)';
+      ctx.fillRect(a - half, 0, z - a + 2 * half, ph);
+    }
     for (const b of scene.boxes) {
       const x0 = X(b.i0), y0 = Y(b.top), y1 = Y(b.bot);
       if (x0 == null || y0 == null || y1 == null || x0 > pw) continue;
       ctx.fillStyle = b.fill; ctx.fillRect(x0, y0, pw - x0, y1 - y0);
-      if (b.stroke) { ctx.strokeStyle = b.stroke; ctx.lineWidth = 1; ctx.strokeRect(Math.round(x0) + 0.5, Math.round(y0) + 0.5, pw - x0, Math.round(y1 - y0)); }
+      if (b.stroke) {
+        ctx.strokeStyle = b.stroke; ctx.lineWidth = 1; ctx.setLineDash(b.dash || []);
+        ctx.strokeRect(Math.round(x0) + 0.5, Math.round(y0) + 0.5, pw - x0, Math.round(y1 - y0));
+        ctx.setLineDash([]);
+      }
     }
   }
   function drawLinesAndLabels(ctx, pw, ph) {
@@ -211,7 +312,7 @@
     for (const l of scene.lines) {
       const x0 = X(l.i0), x1 = l.i1 == null ? pw : X(l.i1), y = Y(l.p);
       if (x0 == null || x1 == null || y == null || x1 < 0 || x0 > pw) continue;
-      ctx.strokeStyle = l.col; ctx.lineWidth = l.bold ? 2 : 1; ctx.setLineDash(l.dash);
+      ctx.strokeStyle = l.col; ctx.lineWidth = l.width || (l.bold ? 2 : 1); ctx.setLineDash(l.dash);
       ctx.beginPath(); ctx.moveTo(x0, Math.round(y) + 0.5); ctx.lineTo(x1, Math.round(y) + 0.5); ctx.stroke();
       ctx.setLineDash([]);
       if (l.at === 'right') labels.push({ text: l.text, x: pw - 6, y: y - 9, align: 'right', col: l.lcol, pri: l.pri });
@@ -222,6 +323,10 @@
       if (!b.label || x0 == null || y0 == null || y1 == null || Math.abs(y1 - y0) < 11) continue;
       labels.push(b.left ? { text: b.label, x: Math.max(x0, 0) + 5, y: (y0 + y1) / 2, align: 'left', col: '#e9edf7', pri: b.pri }
         : { text: b.label, x: pw - 6, y: (y0 + y1) / 2, align: 'right', col: '#e9edf7', pri: b.pri });
+    }
+    for (const s of scene.bands) {
+      const x0 = X(s.i0), x1 = X(s.i1);
+      if (x0 != null && x1 != null && x1 - x0 > 30) labels.push({ text: s.name, x: (x0 + x1) / 2, y: 12, align: 'center', col: '#9fb2ee', pri: 7 });
     }
     for (const m of scene.marks) {
       const x = X(m.i), y = Y(m.p);
@@ -317,19 +422,18 @@
     const P = E.plan;
     $('planCard').hidden = !P;
     if (P) {
-      const unit = cfg.acct === 'cent' ? 'USC' : 'USD';
       $('planSide').textContent = P.dir === 1 ? 'BUY' : 'SELL';
       $('planSide').className = `badge ${P.dir === 1 ? '' : 'ready'}`;
       $('plan').innerHTML = [
-        ['Entry (ขอบ OB)', fmt(P.entry), ''], ['SL', fmt(P.sl), 'sl'], ['TP', fmt(P.tp), 'tp'],
-        ['ระยะ SL', `$${fmt(P.risk)}`, ''], ['RR', `1:${P.rr.toFixed(1)}`, ''], ['TP ไกล', fmt(P.tp2), ''],
+        ['Entry (ขอบ OB)', fmt(adj(k, P.entry)), ''], ['SL', fmt(adj(k, P.sl)), 'sl'], ['TP', fmt(adj(k, P.tp)), 'tp'],
+        ['ระยะ SL', `$${fmt(P.risk)}`, ''], ['RR', `1:${P.rr.toFixed(1)}`, ''], ['TP ไกล', fmt(adj(k, P.tp2)), ''],
       ].map(([a, b, c]) => `<div class="${c}"><small>${a}</small><b>${b}</b></div>`).join('');
-      const raw = (+cfg.risk || 0) / (P.risk * SYMS[k].perLot());
-      const lot = Math.floor(raw * 100) / 100;
-      $('lot').innerHTML = lot >= 0.01
-        ? `เสี่ยง ${esc(cfg.risk)} ${unit} เปิดได้ไม่เกิน <b>${lot.toFixed(2)} lot</b>`
-        : `เงินเสี่ยง ${esc(cfg.risk)} ${unit} ไม่พอสำหรับ 0.01 lot ที่ SL นี้ <b>ข้ามไม้นี้</b>`;
+      const off = +cfg.off[k] || 0;
+      $('planOff').textContent = off ? `ราคาโบรกแล้ว (Binance ${off > 0 ? '+' : ''}${off.toFixed(2)}) เส้นบนกราฟยังเป็นราคา Binance` : 'ราคา Binance ยังไม่ได้ตั้งส่วนต่างกับโบรก (ตั้งค่า > ราคาโบรก)';
+      $('lot').innerHTML = lotFor(k, P.risk);
     }
+    $('calcFill').hidden = !P;
+    calc();
     const c = S.conf, rows = [];
     if (k === 'BTC') {
       rows.push(['Funding rate (8 ชม.)', c.funding != null ? `${(c.funding * 100).toFixed(4)}% ${c.funding > 0.0005 ? '(long แออัด)' : c.funding < -0.0003 ? '(short แออัด)' : '(ปกติ)'}` : '-']);
@@ -427,12 +531,26 @@
     store.set('smc.alerted', alerted);
     const P = E.plan, side = E.dir === 1 ? 'BUY' : 'SELL';
     const head = kind === 'ready' ? `${SYMS[k].name} setup ครบ (${side})` : `${SYMS[k].name} กำลังก่อตัว รอแตะ OB (${side})`;
-    const body = P ? `Entry ~${fmt(P.entry)}  SL ${fmt(P.sl)}  TP ${fmt(P.tp)}  RR 1:${P.rr.toFixed(1)}` : '';
+    const body = P ? `Entry ~${fmt(adj(k, P.entry))}  SL ${fmt(adj(k, P.sl))}  TP ${fmt(adj(k, P.tp))}  RR 1:${P.rr.toFixed(1)}` : '';
     const time = thaiNow().toISOString().slice(11, 16);
     const text = `${kind === 'ready' ? '✅' : '⏳'} ${head}\n${body}\n${E.items.ob.val}\nเวลา ${time} (ไทย) ดูกราฟยืนยันก่อนเข้า ตั้ง SL ทุกครั้ง`;
     beep(); toast(`${head}\n${body}`, 'alert');
     try { if ('Notification' in window && Notification.permission === 'granted') new Notification(head, { body, icon: 'icon.svg' }); } catch { }
     if (cfg.tgToken && cfg.tgChat) telegram(text).catch(e => toast(`ส่ง Telegram ไม่สำเร็จ: ${e.message}`, 'err'));
+  }
+
+  // ---------- manual lot calculator (broker prices) ----------
+  function calc() {
+    const k = cfg.view, e = parseFloat($('cEntry').value), sl = parseFloat($('cSl').value);
+    if (!(e > 0) || !(sl > 0) || e === sl) {
+      $('calcOut').innerHTML = '';
+      $('calcLot').innerHTML = 'ใส่ Entry กับ SL เป็นราคาในแอปโบรก';
+      return;
+    }
+    const buy = sl < e, d = Math.abs(e - sl), tp = r => (buy ? e + r * d : e - r * d);
+    $('calcOut').innerHTML = [['ฝั่ง', buy ? 'BUY' : 'SELL', ''], ['ระยะ SL', `$${fmt(d)}`, ''], ['TP ที่ 1:2', fmt(tp(2)), 'tp'], ['TP ที่ 1:3', fmt(tp(3)), 'tp']]
+      .map(([a, b, c]) => `<div class="${c}"><small>${a}</small><b>${b}</b></div>`).join('');
+    $('calcLot').innerHTML = lotFor(k, d);
   }
 
   // ---------- settings ----------
@@ -485,7 +603,24 @@
       try { await telegram('ทดสอบจาก SMC Desk ✅'); toast('ส่ง Telegram สำเร็จ', 'ok'); }
       catch (e) { toast(`ส่งไม่สำเร็จ: ${e.message}`, 'err'); }
     }));
-    seg('symSeg', () => cfg.view, v => { cfg.view = v; save(); render(); });
+    seg('symSeg', () => cfg.view, v => { if (v !== cfg.view) { $('cEntry').value = ''; $('cSl').value = ''; } cfg.view = v; save(); render(); });
+    ['cEntry', 'cSl'].forEach(id => $(id).addEventListener('input', calc));
+    $('calcFill').addEventListener('click', () => {
+      const P = S.ev[cfg.view]?.plan; if (!P) return;
+      $('cEntry').value = adj(cfg.view, P.entry).toFixed(2); $('cSl').value = adj(cfg.view, P.sl).toFixed(2); calc();
+    });
+    for (const k of Object.keys(SYMS)) {
+      const o = $('off' + k), bid = $('bid' + k);
+      o.value = cfg.off[k] || 0;
+      o.addEventListener('change', () => { cfg.off[k] = parseFloat(o.value) || 0; save(); renderPanel(); });
+      bid.addEventListener('change', () => {
+        const v = parseFloat(bid.value), live = S.ev[k]?.price;
+        if (!(v > 0)) return;
+        if (!live) return toast('ยังไม่มีราคา Binance รอโหลดก่อนแล้วลองใหม่', 'err');
+        cfg.off[k] = Math.round((v - live) * 100) / 100; o.value = cfg.off[k]; bid.value = ''; save(); renderPanel();
+        toast(`ตั้งส่วนต่าง${SYMS[k].short}เป็น ${cfg.off[k] > 0 ? '+' : ''}${cfg.off[k].toFixed(2)} แล้ว`, 'ok');
+      });
+    }
     seg('tfSeg', () => cfg.tf, v => { cfg.tf = v; save(); render(); });
     const paintLayers = () => [...$('layers').children].forEach(x => { x.classList.toggle('on', !!cfg.layers[x.dataset.l]); x.setAttribute('aria-pressed', !!cfg.layers[x.dataset.l]); });
     $('layers').addEventListener('click', e => {
@@ -500,7 +635,10 @@
     const set = location.hash === '#settings';
     $('viewDash').hidden = set; $('viewSet').hidden = !set;
     $('setLink').hidden = set;
-    if (set) $('newsDay').checked = newsToday();
+    if (set) {
+      $('newsDay').checked = newsToday();
+      for (const k of Object.keys(SYMS)) $('offHint' + k).textContent = `Binance ตอนนี้ ${S.ev[k] ? fmt(S.ev[k].price) : '-'}`;
+    }
     else requestAnimationFrame(() => { render(); });
     window.scrollTo(0, 0);
   }
