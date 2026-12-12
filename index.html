@@ -209,6 +209,11 @@ li.bt .lb-act .btn{margin-left:0}
 .rv-card{border-color:#3a4a8a;box-shadow:0 0 0 1px rgba(110,140,255,.25) inset}
 #rpPick.on{background:var(--red);border-color:var(--red);color:#fff}
 #rpChart.picking{cursor:crosshair}
+.rv-why h3{margin:14px 0 4px;font-size:16px}.rv-why h4{margin:10px 0 4px;font-size:14px;color:var(--mute);font-weight:700}
+.rv-why .why-head{margin:0;font-weight:700;font-size:15px}
+.rv-why ul{margin:0;padding:0;list-style:none;display:grid;gap:6px}
+.rv-why li{font-size:14px;line-height:1.5;padding:6px 10px 6px 12px;border-left:3px solid #3a4a8a;background:var(--bg);border-radius:0 8px 8px 0}
+.rv-why li.pos{border-left-color:#14b07a;color:var(--ink)}.rv-why li.neg{border-left-color:#e40046;color:var(--ink)}
 .rp-hint{position:absolute;top:8px;left:50%;transform:translateX(-50%);z-index:3;pointer-events:none;background:var(--red);color:#fff;font-weight:700;font-size:14px;padding:6px 14px;border-radius:99px;box-shadow:0 4px 14px rgba(0,0,0,.4);white-space:nowrap;max-width:calc(100% - 16px);overflow:hidden;text-overflow:ellipsis}
 li.bt{display:grid;gap:4px;background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:12px 14px}
 li.bt .btn{margin-left:auto}
@@ -564,6 +569,7 @@ ol.steps li::marker{color:var(--mute);font-weight:700}
             <div class="field"><label for="rvSl">SL (ไม่ใส่ก็ได้ ใส่แล้วจะคิดผลเป็น R ให้)</label><input id="rvSl" type="number" inputmode="decimal" step="any"></div>
             <div class="row"><button class="btn p" id="rvSave">บันทึกจุดนี้</button><button class="btn" id="rvRedo">กดใหม่</button></div>
           </div>
+          <div class="rv-why" id="rvWhy"></div>
           <div id="rvEd"></div>
         </section>
         <section class="card">

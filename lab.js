@@ -299,6 +299,84 @@
       marks.push({ time: bars[xi].t + SMCDraw.TH, position: buy === win ? 'aboveBar' : 'belowBar', color: win ? '#2fd99a' : '#ff4f7f', shape: 'circle', text: txt });
     }
   }
+  // ---------- why did price go this way? (read back from the chart with the same SMC rules) ----------
+  function explain(R) {
+    const d = rp.d, k = R.k;
+    if (!d || R.exit == null || R.exitT == null || k !== rp.k) return null;
+    const ei = Math.min(lb(d.l, R.entryT), d.l.length - 1), xi = Math.max(ei, Math.min(lb(d.l, R.exitT + 1) - 1, d.l.length - 1));
+    const s0 = stateAt(d, Math.max(ei - 1, 0), k), s1 = stateAt(d, xi, k);
+    if (!s0 || !s1) return null;
+    const E0 = s0.E, E1 = s1.E, buy = R.dir === 1, move = R.exit - R.entry, m = Math.sign(move) || 0, win = move * R.dir > 0;
+    const risk = R.sl != null ? Math.abs(R.entry - R.sl) : null;
+    const amt = x => (risk ? `${x > 0 ? '+' : ''}${(x / risk).toFixed(1)}R` : signed(x));
+    const UPDN = x => (x === 1 ? 'ขาขึ้น' : x === -1 ? 'ขาลง' : 'ไม่ชัด'), WAY = x => (x === 1 ? 'ขึ้น' : 'ลง');
+    const out = { head: '', ctx: [], mid: [], end: [] };
+    const add = (arr, help, text) => arr.push({ help, text });   // help = helped this trade (true) / hurt it (false) / neutral (null)
+    const helps = dirOfMove => (dirOfMove === 0 ? null : dirOfMove === R.dir);
+    out.head = m === 0 ? 'ราคาแทบไม่ขยับจากจุดเข้า' : `ราคาไป${WAY(m)} (ทาง ${m === 1 ? 'BUY' : 'SELL'}) ${fmt(Math.abs(move))} ไม้ ${buy ? 'BUY' : 'SELL'} นี้จึง${win ? 'ได้' : 'เสีย'}`;
+    // ---- before entry ----
+    const t15 = E0.H.swing.trend, h1 = h1Trend(d, R.entryT);
+    if (t15) add(out.ctx, helps(t15), t15 === m ? `โครงสร้างใหญ่ 15m เป็น${UPDN(t15)}อยู่ก่อนแล้ว ราคาไปตามเทรนด์ใหญ่` : `15m เป็น${UPDN(t15)} แต่ราคาไปทางตรงข้าม เป็นการย่อตัวหรือเริ่มกลับตัว`);
+    if (h1) add(out.ctx, helps(h1), `1H เป็น${UPDN(h1)} ${h1 === m ? 'ตรงกับทางที่ราคาไป' : 'สวนกับทางที่ราคาไป'}`);
+    const lastH = s0.hWin[s0.hWin.length - 1];
+    if (E0.H.eq != null && lastH) {
+      const disc = lastH.c < E0.H.eq;
+      add(out.ctx, m === 0 ? null : helps(disc ? 1 : -1), disc ? `ตอนเข้าราคาอยู่ฝั่งถูก (Discount) ของ 15m ฝั่งนี้คนรอซื้อเยอะ มักเด้งขึ้น${m === -1 ? ' แต่รอบนี้ยังลงต่อ' : ''}`
+        : `ตอนเข้าราคาอยู่ฝั่งแพง (Premium) ของ 15m ฝั่งนี้คนรอขายเยอะ มักย่อลง${m === 1 ? ' แต่รอบนี้ยังขึ้นต่อ' : ''}`);
+    }
+    const sw = E0.L.sweeps.filter(x => x.idx + s0.lOff >= ei - 36 && x.idx + s0.lOff < ei).pop();   // last sweep in the 3 h before entry
+    if (sw) add(out.ctx, helps(sw.dir), `ก่อนเข้า ราคากวาด${sw.dir === 1 ? 'จุดต่ำ' : 'จุดสูง'} ${fmt(sw.level)} (${sw.src}) แล้วปิดกลับ = เก็บ stop ฝั่ง${sw.dir === 1 ? 'คนซื้อ' : 'คนขาย'}ไปแล้ว มักเป็นจุดเริ่มวิ่ง${WAY(sw.dir)}`);
+    const kz = SMCDraw.kzName(R.entryT);
+    add(out.ctx, kz ? true : null, kz ? `เข้าในช่วง killzone ${kz} ช่วงที่เงินใหญ่เข้า ราคามักวิ่งจริง` : 'เข้านอก killzone ราคามักแกว่งไปมา หลอกได้ง่าย');
+    // ---- during the trade ----
+    const path = d.l.slice(ei, xi + 1);
+    let mfe = 0, mae = 0, big = path[0];
+    for (const b of path) {
+      mfe = Math.max(mfe, buy ? b.h - R.entry : R.entry - b.l); mae = Math.min(mae, buy ? b.l - R.entry : R.entry - b.h);
+      if (Math.abs(b.c - b.o) > Math.abs(big.c - big.o)) big = b;
+    }
+    const evs = [...E1.L.internal.events, ...E1.L.swing.events].map(e => ({ ...e, at: e.to + s1.lOff })).filter(e => e.at > ei && e.at <= xi).sort((a, b) => a.at - b.at);
+    // lost: the last opposite break before the exit is the warning; won: an opposite break on the way was a fake-out
+    const opp = evs.filter(e => e.dir === -R.dir), withMe = evs.filter(e => e.dir === R.dir);
+    const early = opp.filter(e => e.at < xi);   // breaks in the exit candle itself came too late to act on
+    if (win && opp.length) add(out.mid, false, `${when(d.l[opp[0].at].t + 300)} เคยเกิด ${opp[0].type} ${UPDN(opp[0].dir)}ที่ ${fmt(opp[0].level)} สวนไม้นี้ แต่ไม่ไปต่อ ราคากลับมาทางเดิม`);
+    if (!win && early.length) { const e = early[early.length - 1]; add(out.mid, false, `${when(d.l[e.at].t + 300)} เกิด ${e.type} ${UPDN(e.dir)}ที่ ${fmt(e.level)} ก่อนโดน SL = โครงสร้าง 5m เปลี่ยนไปทาง${WAY(e.dir)} เป็นสัญญาณเตือนให้ออกก่อนได้`); }
+    else if (!win && opp.length) add(out.mid, false, `โครงสร้าง 5m เพิ่งเปลี่ยนไปทาง${WAY(opp[0].dir)} (${opp[0].type}) ในแท่งที่โดน SL เลย ไม่มีสัญญาณเตือนล่วงหน้า`);
+    if (withMe.length) add(out.mid, true, `ระหว่างทางทำ BOS/CHoCH ${UPDN(R.dir)} ${withMe.length} ครั้ง ยืนยันแรงฝั่งเดียวกับไม้นี้`);
+    if (E1.H.swing.trend !== t15 && E1.H.swing.trend) add(out.mid, helps(E1.H.swing.trend), `ระหว่างไม้ โครงสร้าง 15m พลิกเป็น${UPDN(E1.H.swing.trend)}`);
+    if (win && risk && -mae >= risk) add(out.mid, false, `ระหว่างทางราคาย้อนไปถึง SL ${fmt(R.sl)} แล้ว (ติดลบสุด ${amt(mae)}) ถ้าตั้ง SL นี้จริง ไม้นี้จะโดน SL ก่อน ไม่ได้กำไรนี้`);
+    else if (win) add(out.mid, null, `ระหว่างทางติดลบมากสุด ${amt(mae)} ก่อนไปถึง${R.res === 'tp' ? ' TP' : 'จุดออก'}`);
+    else add(out.mid, null, `ระหว่างทางเคยบวกสุด ${amt(mfe)}${risk && mfe >= risk ? ' ถ้าเลื่อน SL ไปบังทุนตอนบวก 1R ไม้นี้จะไม่เสีย' : ''}`);
+    const atr = E0.L.atr[E0.L.atr.length - 1] || 0, bigMove = big.c - big.o, bkz = SMCDraw.kzName(big.t);
+    if (atr && Math.abs(bigMove) > 2.5 * atr) add(out.mid, helps(Math.sign(bigMove)), `แท่งที่วิ่งแรงสุด ${signed(bigMove)} เวลา ${when(big.t)} (${bkz ? 'ช่วง ' + bkz : 'นอก killzone'}) แรงกว่าปกติมาก ถ้าตรงกับเวลาข่าว (เช่น 19:30 หรือ 20:30 ไทย) น่าจะมาจากข่าว เว็บนี้ไม่รู้ข่าว เช็คใน Forex Factory`);
+    // ---- at the end ----
+    const hiP = Math.max(...path.map(b => b.h)), loP = Math.min(...path.map(b => b.l));
+    // liquidity above highs (PDH, Asia H, EQH) is taken by an up move, below lows (PDL, Asia L, EQL) by a down move
+    const levels = [...SMCDraw.dailyLevels(d.h.slice(0, s0.hj)).map(v => ({ name: v.name, p: v.price, hi: /H$/.test(v.name) })),
+      ...E0.H.eqs.slice(-4).map(e => ({ name: `${e.type} 15m`, p: e.level, hi: e.type === 'EQH' })), ...E0.L.eqs.slice(-4).map(e => ({ name: `${e.type} 5m`, p: e.level, hi: e.type === 'EQH' }))];
+    const hit = levels.filter(v => (m === 1 ? v.hi && v.p > R.entry && hiP >= v.p : m === -1 ? !v.hi && v.p < R.entry && loP <= v.p : false))
+      .sort((a, b) => Math.abs(b.p - R.entry) - Math.abs(a.p - R.entry)).slice(0, 2);
+    if (hit.length) add(out.end, helps(m), `ราคา${WAY(m)}ไปเก็บ liquidity ที่ ${hit.map(v => `${v.name} ${fmt(v.p)}`).join(' และ ')} (จุดที่ stop ของคนอื่นกองอยู่)`);
+    if (!win && R.sl != null && (R.res === 'sl' || (buy ? loP <= R.sl : hiP >= R.sl))) {
+      const slBar = path.find(b => (buy ? b.l <= R.sl : b.h >= R.sl)) || path[path.length - 1];
+      const closedThrough = buy ? slBar.c < R.sl : slBar.c > R.sl;
+      add(out.end, false, closedThrough ? 'แท่งที่โดน SL ปิดทะลุ SL ไปเลย = ฝั่งตรงข้ามแรงจริง ไม่ใช่แค่หลอก' : 'แท่งที่โดน SL แค่ไส้เทียนแทงแล้วปิดกลับ = ลักษณะโดนกวาด stop');
+      if (R.tp != null) {
+        const after = d.l.slice(xi + 1, xi + 49), j = after.findIndex(b => (buy ? b.h >= R.tp : b.l <= R.tp));
+        if (j >= 0) add(out.end, null, `หลังโดน SL ราคากลับไปถึง TP ภายใน ${Math.max(1, Math.round((j + 1) * 5 / 60))} ชม. แปลว่าทิศถูก แต่ SL แคบไปหรือเข้าเร็วไป`);
+        else if (after.length >= 48) add(out.end, null, 'หลังโดน SL อีก 4 ชม. ราคายังไม่กลับไป TP แปลว่าทิศผิดจริง SL ทำหน้าที่ถูกแล้ว');
+      }
+    }
+    return out;
+  }
+  function whyHTML(R) {
+    const x = explain(R);
+    if (!x) return '';
+    const li = a => a.map(r => `<li class="${r.help === true ? 'pos' : r.help === false ? 'neg' : ''}">${esc(r.text)}</li>`).join('');
+    return `<h3>ทำไมราคาไปทางนี้</h3><p class="why-head">${esc(x.head)}</p>
+      ${x.ctx.length ? `<h4>ก่อนเข้า</h4><ul>${li(x.ctx)}</ul>` : ''}${x.mid.length ? `<h4>ระหว่างไม้</h4><ul>${li(x.mid)}</ul>` : ''}${x.end.length ? `<h4>ตอนจบ</h4><ul>${li(x.end)}</ul>` : ''}
+      <p class="note">สีเขียว = ช่วยไม้นี้ สีแดง = ทำให้ไม้นี้เสีย อ่านจากกราฟย้อนหลังด้วยกฎ SMC ไม่ใช่สาเหตุที่แน่นอน ระบบไม่เห็นข่าวและปัจจัยพื้นฐาน</p>`;
+  }
   function paintReview() {
     const R = rp.review, card = $('rpReview');
     card.hidden = !R;
@@ -311,6 +389,7 @@
       (o.move != null ? `\nผล ${signed(o.move)}${r != null ? ` (${signed(r, 2)}R)` : ''}` : '');
     $('rvDraft').hidden = !rp.draft;
     if (rp.draft) [...$('rvDir').children].forEach(b => b.classList.toggle('on', +b.dataset.k === R.dir));
+    $('rvWhy').innerHTML = whyHTML(R);
     $('rvEd').innerHTML = rp.draft ? '' : LB.editorHTML(R);
   }
   // ---------- hand-marked entry / exit ----------
