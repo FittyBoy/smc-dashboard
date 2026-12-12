@@ -2,125 +2,281 @@
 <html lang="th">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>SMC Desk</title>
 <meta name="description" content="แดชบอร์ด SMC ส่วนตัว: กราฟ 15m/5m ของ XAUUSD และ BTCUSD พร้อม BOS/CHoCH, Order Block, FVG, Premium/Discount และ checklist อัตโนมัติ">
 <meta name="theme-color" content="#001F6A">
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Sarabun:wght@400;600;700&display=swap" rel="stylesheet">
 <style>
-:root{--blue:#001F6A;--red:#E40046;--up:#14b07a;--bg:#0b1430;--panel:#111c3f;--line:#26336a;--ink:#e9edf7;--mute:#9aa6cc;--warn:#f5c400}
+:root{
+  --blue:#001F6A;--blue-h:#0B338F;--red:#E40046;--up:#14b07a;--warn:#f5c400;
+  --bg:#0b1430;--panel:#111c3f;--panel2:#16234d;--line:#26336a;--ink:#e9edf7;--mute:#9fabd0;
+  --font:"Leelawadee UI","Segoe UI",system-ui,sans-serif;--ease:cubic-bezier(.16,1,.3,1)
+}
 *{box-sizing:border-box;min-width:0}
-html,body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Leelawadee UI","Sarabun",system-ui,sans-serif}
-header{background:var(--blue);padding:10px max(3vw,12px);display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;position:sticky;top:0;z-index:5}
-header h1{font-size:20px;margin:0 8px 0 0;font-weight:700}
-.seg{display:flex;background:rgba(255,255,255,.12);border-radius:10px;padding:3px}
-.seg button{border:0;background:none;color:#fff;font:inherit;font-weight:600;padding:8px 14px;border-radius:8px;min-height:40px;cursor:pointer}
+html,body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 var(--font)}
+::selection{background:var(--red);color:#fff}
+*{scrollbar-color:#2c3a72 var(--bg)}
+a{color:#9dbcff;text-underline-offset:3px}
+:focus-visible{outline:2px solid #fff;outline-offset:2px;border-radius:6px}
+[hidden]{display:none!important}
+.num{font-variant-numeric:tabular-nums}
+
+/* ---------- header ---------- */
+.top{background:var(--blue);position:sticky;top:0;z-index:20;display:flex;align-items:center;gap:10px 14px;flex-wrap:wrap;
+  padding:10px max(2.4vw,12px);border-bottom:3px solid var(--red)}
+.brand{font-size:20px;font-weight:700;color:#fff;text-decoration:none;margin-right:6px}
+.mk{display:flex;gap:8px}
+.mk button{display:grid;grid-template-columns:auto auto;gap:0 10px;align-items:center;text-align:left;cursor:pointer;
+  border:1px solid rgba(255,255,255,.18);background:rgba(255,255,255,.08);color:#fff;border-radius:12px;padding:6px 12px;font:inherit;min-height:48px;
+  transition:background .2s var(--ease),border-color .2s var(--ease)}
+.mk button:hover{background:rgba(255,255,255,.14)}
+.mk button.on{background:#fff;color:var(--blue);border-color:#fff}
+.mk .n{font-weight:700}
+.mk .p{font-weight:600;font-variant-numeric:tabular-nums;grid-row:2}
+.mk .badge{grid-row:1/3;grid-column:2}
+.seg{display:flex;background:rgba(255,255,255,.1);border-radius:10px;padding:3px}
+.seg button{border:0;background:none;color:inherit;font:inherit;font-weight:600;padding:8px 14px;border-radius:8px;min-height:42px;cursor:pointer;transition:background .2s var(--ease),color .2s}
 .seg button.on{background:#fff;color:var(--blue)}
-#status{margin-left:auto;font-weight:700;padding:8px 14px;border-radius:10px;background:rgba(255,255,255,.15)}
-#status.ready{background:var(--red)}#status.forming{background:var(--warn);color:#1a1300}#status.blocked{background:#555}
-#price{font-weight:700;font-variant-numeric:tabular-nums}
-main{display:grid;grid-template-columns:minmax(0,1fr) 360px;gap:12px;padding:12px max(3vw,12px)}
-@media(max-width:900px){main{grid-template-columns:minmax(0,1fr)}}
-#chartWrap{position:relative;height:min(68vh,640px);min-height:380px;background:var(--bg);border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.top .seg{color:#fff}
+.spacer{flex:1}
+.icon-btn{display:inline-flex;align-items:center;gap:8px;color:#fff;text-decoration:none;font-weight:600;border-radius:10px;padding:8px 12px;min-height:44px;background:rgba(255,255,255,.1)}
+.icon-btn:hover{background:rgba(255,255,255,.18)}
+.icon-btn svg{width:22px;height:22px}
+
+.badge{display:inline-block;font-size:13px;font-weight:700;padding:3px 10px;border-radius:999px;background:#2c3a72;color:#fff;white-space:nowrap}
+.badge.ready{background:var(--red)}
+.badge.forming{background:var(--warn);color:#1a1300}
+.badge.blocked{background:#4b5470}
+.mk button.on .badge:not(.ready):not(.forming){background:#dfe5f3;color:var(--blue)}
+
+/* ---------- dashboard ---------- */
+main{padding:14px max(2.4vw,12px) 28px;animation:in .3s var(--ease)}
+@keyframes in{from{opacity:0;transform:translateY(6px)}}
+.dash{display:grid;grid-template-columns:minmax(0,1fr) 380px;gap:14px;align-items:start}
+@media(max-width:980px){.dash{grid-template-columns:minmax(0,1fr)}}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px 18px}
+.card+.card{margin-top:14px}
+.card h2{font-size:18px;margin:0}
+.card h3{font-size:15px;color:var(--mute);font-weight:600;margin:16px 0 8px}
+
+.chart-card{padding:0;overflow:hidden}
+.chart-bar{display:flex;flex-wrap:wrap;gap:6px;padding:10px 12px;border-bottom:1px solid var(--line)}
+.chip{display:inline-flex;align-items:center;gap:7px;border:1px solid var(--line);background:transparent;color:var(--mute);font:inherit;font-size:14px;font-weight:600;
+  padding:6px 12px;border-radius:999px;min-height:36px;cursor:pointer;transition:all .2s var(--ease)}
+.chip i{width:10px;height:10px;border-radius:3px;background:currentColor;opacity:.35}
+.chip.on{color:var(--ink);background:var(--panel2);border-color:#3a4a8a}
+.chip.on i{opacity:1}
+#chartWrap{position:relative;height:min(66vh,640px);min-height:400px}
 #chart{position:absolute;inset:0}
-#ov{position:absolute;inset:0;pointer-events:none;z-index:3}
-.legend{font-size:13px;color:var(--mute);margin:6px 2px 0}
-section.card{background:var(--panel);border-radius:12px;padding:14px 16px;margin-bottom:12px}
-section.card h2{font-size:17px;margin:0 0 10px}
-ul.check{list-style:none;margin:0;padding:0;display:grid;gap:6px}
-ul.check li{display:grid;grid-template-columns:26px minmax(0,1fr) auto;gap:8px;align-items:center;font-size:15px}
-ul.check b.m{display:grid;place-items:center;width:24px;height:24px;border-radius:50%;background:#2a3766;font-size:14px}
-ul.check li.ok b.m{background:var(--up)}
-ul.check li.info b.m{background:#3b4a80}
-ul.check span.v{color:var(--mute);font-size:14px;text-align:right}
-.plan{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 12px;font-variant-numeric:tabular-nums}
-.plan div{background:var(--bg);border-radius:8px;padding:8px 10px}
+.loading{position:absolute;inset:0;z-index:4;display:grid;place-content:center;justify-items:center;gap:10px;background:var(--bg);color:var(--mute);text-align:center;padding:20px}
+.loading.err{color:#ffb3c6}
+.spin{width:28px;height:28px;border:3px solid #2c3a72;border-top-color:#fff;border-radius:50%;animation:sp .8s linear infinite}
+@keyframes sp{to{transform:rotate(1turn)}}
+.legend{font-size:14px;color:var(--mute);margin:0;padding:10px 14px;border-top:1px solid var(--line)}
+
+.setup-head{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.next{margin:10px 0 12px;font-size:17px;font-weight:600;line-height:1.45}
+.warnline{margin:-4px 0 12px;font-size:14px;color:#ffd970}
+.prog{display:flex;align-items:center;gap:10px;font-size:14px;color:var(--mute)}
+.prog .bar{flex:1;height:8px;border-radius:99px;background:#22305f;overflow:hidden}
+.prog .bar i{display:block;height:100%;width:0;background:var(--up);border-radius:inherit;transition:width .5s var(--ease)}
+ol.check,ul.check{list-style:none;margin:12px 0 0;padding:0;display:grid;gap:4px}
+.check li{display:grid;grid-template-columns:28px minmax(0,1fr) auto;gap:10px;align-items:center;font-size:15px;padding:6px 8px;border-radius:8px}
+.check li.cur{background:var(--panel2)}
+.check .m{display:grid;place-items:center;width:26px;height:26px;border-radius:50%;background:#26346a;font-size:13px;font-weight:700;color:var(--mute)}
+.check .m svg{width:15px;height:15px}
+.check li.ok .m{background:var(--up);color:#fff}
+.check li.bad .m{background:#5a2440;color:#ffb3c6}
+.check .v{color:var(--mute);font-size:14px;text-align:right;font-variant-numeric:tabular-nums}
+.sk{height:36px;border-radius:8px;background:linear-gradient(90deg,#17244f 25%,#203063 50%,#17244f 75%);background-size:200% 100%;animation:sh 1.2s linear infinite}
+@keyframes sh{to{background-position:-200% 0}}
+
+.plan{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:12px;font-variant-numeric:tabular-nums}
+.plan div{background:var(--bg);border-radius:10px;padding:8px 10px}
 .plan small{display:block;color:var(--mute);font-size:13px}
 .plan b{font-size:17px}
-.lot{margin-top:8px;padding:10px;border-radius:8px;background:rgba(228,0,70,.15);font-size:15px}
-.kv{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 10px;font-size:15px}
+.plan .sl b{color:#ff7aa0}.plan .tp b{color:#5fe0ad}
+.lot{margin-top:10px;padding:10px 12px;border-radius:10px;background:rgba(228,0,70,.14);border:1px solid rgba(228,0,70,.35);font-size:15px}
+.note{font-size:14px;color:var(--mute);margin:10px 0 0}
+.kv{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 12px;font-size:15px;margin-top:10px}
 .kv span:nth-child(odd){color:var(--mute)}
-label{display:block;font-size:14px;color:var(--mute);margin:8px 0 3px}
-input,select{width:100%;font:inherit;font-size:16px;padding:9px 10px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink)}
-.row{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
-.btn{border:0;border-radius:8px;padding:10px 14px;min-height:44px;font:inherit;font-weight:600;background:#2a3766;color:#fff;cursor:pointer}
-.btn.p{background:var(--red)}
-.tog{display:flex;align-items:center;gap:10px;margin:8px 0;font-size:15px}
-.tog input{width:22px;height:22px}
-#toast{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);background:var(--red);color:#fff;padding:12px 18px;border-radius:12px;font-weight:600;z-index:9;display:none;max-width:92vw}
-details summary{cursor:pointer;font-weight:600}
-.note{font-size:13px;color:var(--mute)}
-a{color:#8fb4ff}
-:focus-visible{outline:2px solid #fff;outline-offset:2px}
+.kv span:nth-child(even){text-align:right;font-variant-numeric:tabular-nums}
+
+/* ---------- settings ---------- */
+.set-head{display:flex;align-items:center;gap:12px;margin-bottom:14px}
+.set-head h1{font-size:24px;margin:0}
+.set-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:14px;align-items:start}
+.set-grid .card+.card{margin-top:0}
+.field{margin-top:14px}
+.field>label,.field>.lab{display:block;font-size:15px;font-weight:600;margin-bottom:6px}
+.field .hint{display:block;font-size:14px;color:var(--mute);margin-top:4px}
+input[type=number],input[type=text],input[type=password]{width:100%;font:inherit;font-size:17px;padding:10px 12px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink);caret-color:var(--red)}
+input:focus{outline:2px solid #4b63c4;outline-offset:0}
+.card .seg{background:var(--bg);border:1px solid var(--line);color:var(--ink)}
+.card .seg button{flex:1}
+.card .seg button.on{background:var(--blue-h);color:#fff}
+.sw{display:flex;align-items:center;justify-content:space-between;gap:14px;min-height:52px;padding:6px 0;border-bottom:1px solid var(--line);cursor:pointer}
+.sw:last-of-type{border-bottom:0}
+.sw span small{display:block;font-size:14px;color:var(--mute)}
+.sw input{position:absolute;opacity:0;width:1px;height:1px}
+.sw .t{flex:none;width:50px;height:30px;border-radius:99px;background:#2c3a72;position:relative;transition:background .2s var(--ease)}
+.sw .t::after{content:"";position:absolute;top:3px;left:3px;width:24px;height:24px;border-radius:50%;background:#fff;transition:transform .25s var(--ease)}
+.sw input:checked+.t{background:var(--up)}
+.sw input:checked+.t::after{transform:translateX(20px)}
+.sw input:focus-visible+.t{outline:2px solid #fff;outline-offset:2px}
+.row{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;border:1px solid var(--line);border-radius:10px;padding:10px 16px;min-height:46px;font:inherit;font-weight:600;
+  background:var(--panel2);color:#fff;cursor:pointer;text-decoration:none;transition:background .2s var(--ease)}
+.btn:hover{background:#1e2e63}
+.btn.p{background:var(--red);border-color:var(--red)}
+.btn.p:hover{background:#c8003d}
+.btn[disabled]{opacity:.6;cursor:progress}
+.btn .spin{width:16px;height:16px;border-width:2px}
+.btn svg{width:18px;height:18px}
+ol.steps{margin:10px 0 0;padding-left:22px;font-size:15px;line-height:1.7}
+ol.steps li::marker{color:var(--mute);font-weight:700}
+
+/* ---------- toasts ---------- */
+#toasts{position:fixed;left:50%;bottom:max(16px,env(safe-area-inset-bottom));transform:translateX(-50%);z-index:50;display:grid;gap:8px;width:min(480px,92vw)}
+.toast{display:flex;align-items:flex-start;gap:10px;padding:12px 14px;border-radius:12px;background:#1d2b5c;border:1px solid #34458a;color:#fff;font-weight:600;
+  box-shadow:0 8px 24px rgba(0,0,0,.35);animation:tin .3s var(--ease)}
+.toast.ok{background:#0f5a43;border-color:#1b8a66}
+.toast.err{background:#5c0f2b;border-color:var(--red)}
+.toast.alert{background:var(--red);border-color:var(--red)}
+.toast p{margin:0;flex:1;white-space:pre-line}
+.toast button{border:0;background:rgba(255,255,255,.15);color:#fff;border-radius:8px;width:30px;height:30px;cursor:pointer;font:inherit;flex:none}
+@keyframes tin{from{opacity:0;transform:translateY(12px)}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+@media(max-width:560px){.chart-bar{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}.chart-bar::-webkit-scrollbar{display:none}.chip{flex:none}.brand{font-size:18px}.top{gap:8px}.mk{order:3;width:100%}.mk button{flex:1}.plan{grid-template-columns:repeat(2,minmax(0,1fr))}#chartWrap{height:62vh;min-height:360px}}
 </style>
 </head>
 <body>
-<header>
-  <h1>SMC Desk</h1>
-  <div class="seg" id="symSeg"><button data-k="XAU" class="on">ทอง</button><button data-k="BTC">BTC</button></div>
-  <div class="seg" id="tfSeg"><button data-k="15m">15m</button><button data-k="5m" class="on">5m</button></div>
-  <span id="price">-</span>
-  <span id="status">กำลังโหลด…</span>
+<header class="top">
+  <a class="brand" href="#">SMC Desk</a>
+  <nav class="mk" id="symSeg" aria-label="เลือกตลาด">
+    <button data-k="XAU"><span class="n">ทอง</span><span class="p" id="pXAU">-</span><span class="badge" id="sXAU">โหลด</span></button>
+    <button data-k="BTC"><span class="n">BTC</span><span class="p" id="pBTC">-</span><span class="badge" id="sBTC">โหลด</span></button>
+  </nav>
+  <div class="seg" id="tfSeg" aria-label="Timeframe"><button data-k="15m">15m</button><button data-k="5m">5m</button></div>
+  <span class="spacer"></span>
+  <a class="icon-btn" id="setLink" href="#settings" aria-label="ตั้งค่า">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+    <span>ตั้งค่า</span>
+  </a>
 </header>
 
-<main>
-  <div>
-    <div id="chartWrap"><div id="chart"></div><canvas id="ov"></canvas></div>
-    <p class="legend">เส้นทึบคือโครงสร้างหลัก (swing) เส้นประคือโครงสร้างย่อย (internal) · กล่องเขียว/แดงคือ OB · กล่องเหลืองคือ FVG · เวลาบนกราฟเป็นเวลาไทย · ราคาจาก Binance perpetual (ทองต่างจากโบรกได้ราว $1–3)</p>
-  </div>
+<!-- ===== dashboard ===== -->
+<main id="viewDash" class="dash">
+  <section class="card chart-card">
+    <div class="chart-bar" id="layers" aria-label="เลือกสิ่งที่แสดงบนกราฟ">
+      <button class="chip" data-l="struct"><i style="color:#14b07a"></i>BOS / CHoCH</button>
+      <button class="chip" data-l="ob"><i style="color:#E40046"></i>Order Block</button>
+      <button class="chip" data-l="fvg"><i style="color:#f5c400"></i>FVG</button>
+      <button class="chip" data-l="eq"><i style="color:#ff8fae"></i>EQH / EQL</button>
+      <button class="chip" data-l="pd"><i style="color:#c9d3ee"></i>Premium / Discount</button>
+      <button class="chip" data-l="sweep"><i style="color:#f5c400"></i>Sweep</button>
+    </div>
+    <div id="chartWrap">
+      <div id="chart"></div>
+      <div class="loading" id="chartLoad"><span class="spin"></span><span id="chartMsg">กำลังโหลดราคาจาก Binance…</span></div>
+    </div>
+    <p class="legend">เส้นทึบคือโครงสร้างหลัก (swing) เส้นประคือโครงสร้างย่อย (internal) กล่องเข้มคือ OB หลัก กล่องจางคือ OB ย่อย เวลาบนกราฟเป็นเวลาไทย ราคาทองมาจาก Binance อาจต่างจากโบรกราว $1–3</p>
+  </section>
 
-  <div>
+  <aside>
     <section class="card">
-      <h2 id="ckTitle">Checklist</h2>
-      <ul class="check" id="check"></ul>
+      <div class="setup-head"><h2 id="ckTitle">Setup</h2><span class="badge" id="status">โหลด</span></div>
+      <p class="next" id="next">กำลังอ่านโครงสร้าง…</p>
+      <p class="warnline" id="warn" hidden></p>
+      <div class="prog"><div class="bar"><i id="progBar"></i></div><span id="progTxt" class="num">0/7</span></div>
+      <ol class="check" id="check"><li class="sk"></li><li class="sk"></li><li class="sk"></li><li class="sk"></li><li class="sk"></li><li class="sk"></li><li class="sk"></li></ol>
+      <h3>เงื่อนไขเสริม</h3>
+      <ul class="check" id="info"><li class="sk"></li><li class="sk"></li></ul>
     </section>
 
     <section class="card" id="planCard" hidden>
-      <h2>แผนตาม setup ล่าสุด</h2>
+      <div class="setup-head"><h2>แผนตาม setup ล่าสุด</h2><span class="badge" id="planSide">-</span></div>
       <div class="plan" id="plan"></div>
       <div class="lot" id="lot"></div>
-      <p class="note" style="margin:8px 0 0">ตั้ง SL ตั้งแต่ตอนกด buy/sell ทุกครั้ง · ตัวเลขนี้ใช้เป็นแนวทาง ต้องดูกราฟยืนยันเองก่อนเข้า</p>
+      <p class="note">ตั้ง SL ตั้งแต่ตอนกด buy/sell ทุกครั้ง ตัวเลขนี้เป็นแนวทาง ต้องดูกราฟยืนยันเองก่อนเข้า</p>
     </section>
 
     <section class="card">
       <h2>ตัว confirm เสริม</h2>
-      <div class="kv" id="conf"></div>
+      <div class="kv" id="conf"><span class="sk" style="grid-column:1/-1"></span></div>
+    </section>
+  </aside>
+</main>
+
+<!-- ===== settings ===== -->
+<main id="viewSet" hidden>
+  <div class="set-head">
+    <a class="btn" href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>กลับไปกราฟ</a>
+    <h1>ตั้งค่า</h1>
+  </div>
+  <div class="set-grid">
+    <section class="card">
+      <h2>บัญชีและความเสี่ยง</h2>
+      <div class="field">
+        <span class="lab">ประเภทบัญชี</span>
+        <div class="seg" id="acctSeg"><button data-k="cent">Cent (USC)</button><button data-k="std">ปกติ (USD)</button></div>
+      </div>
+      <div class="field">
+        <label for="risk">เงินที่ยอมเสียต่อไม้</label>
+        <input id="risk" type="number" inputmode="decimal" min="0" step="1">
+        <span class="hint" id="riskHint">หน่วยเดียวกับบัญชี ใช้คำนวณ lot สูงสุดในการ์ดแผน</span>
+      </div>
+      <div class="field">
+        <label for="btcCs">Contract size ของ BTCUSD ในโบรก</label>
+        <input id="btcCs" type="number" inputmode="decimal" min="0" step="0.01">
+        <span class="hint">ดูในแอปเทรด: กดค้างที่ BTCUSD แล้วเลือก Specification ส่วนทองใช้ 100 อัตโนมัติ</span>
+      </div>
     </section>
 
     <section class="card">
-      <h2>ตั้งค่า</h2>
-      <div class="tog"><input type="checkbox" id="newsDay"><span>วันนี้มีข่าวแดง (หยุดแจ้งเตือน) · <a href="https://www.forexfactory.com/calendar" target="_blank" rel="noopener">เช็คปฏิทินข่าว</a></span></div>
-      <label for="acct">ประเภทบัญชี</label>
-      <select id="acct"><option value="cent">Cent (หน่วย USC)</option><option value="std">ปกติ (หน่วย USD)</option></select>
-      <label for="risk">เงินที่ยอมเสียต่อไม้ (หน่วยของบัญชี)</label>
-      <input id="risk" type="number" inputmode="decimal" min="0" step="1">
-      <label for="btcCs">Contract size ของ BTCUSD ในโบรก (ดูใน Specification)</label>
-      <input id="btcCs" type="number" inputmode="decimal" min="0" step="0.01">
-      <div class="tog"><input type="checkbox" id="sound"><span>เสียงแจ้งเตือน</span></div>
-      <div class="tog"><input type="checkbox" id="alertForming"><span>แจ้งตอน setup กำลังก่อตัว (ยังไม่แตะ OB) ด้วย</span></div>
+      <h2>การแจ้งเตือน</h2>
+      <label class="sw"><span>วันนี้มีข่าวแดง<small>หยุดแจ้งเตือนทั้งวัน <a href="https://www.forexfactory.com/calendar" target="_blank" rel="noopener">เช็คปฏิทินข่าว</a></small></span><input type="checkbox" id="newsDay"><i class="t"></i></label>
+      <label class="sw"><span>เสียงแจ้งเตือน<small>เล่นเสียงบนเครื่องนี้ตอน setup ครบ</small></span><input type="checkbox" id="sound"><i class="t"></i></label>
+      <label class="sw"><span>แจ้งตอน setup กำลังก่อตัว<small>มี sweep + CHoCH + OB แล้ว แต่ราคายังไม่แตะ OB</small></span><input type="checkbox" id="alertForming"><i class="t"></i></label>
       <div class="row">
         <button class="btn" id="notifBtn">เปิดการแจ้งเตือนของเบราว์เซอร์</button>
         <button class="btn" id="wakeBtn">เปิดจอค้างไว้</button>
       </div>
-      <details style="margin-top:12px">
-        <summary>Telegram bot</summary>
-        <p class="note">1) ใน Telegram คุยกับ @BotFather พิมพ์ /newbot แล้วเอา token มาใส่ 2) ส่งข้อความอะไรก็ได้หา bot ของคุณ 3) กด "หา chat id" · token เก็บไว้ในมือถือเครื่องนี้เท่านั้น ไม่ได้อยู่บนเว็บ</p>
-        <label for="tgToken">Bot token</label><input id="tgToken" autocomplete="off">
-        <label for="tgChat">Chat id</label><input id="tgChat" inputmode="numeric" autocomplete="off">
-        <div class="row"><button class="btn" id="tgFind">หา chat id</button><button class="btn p" id="tgTest">ทดสอบส่ง</button></div>
-      </details>
+      <p class="note">แจ้งเตือนทำงานเฉพาะตอนเปิดหน้านี้ค้างไว้ บน iPhone ต้องกดแชร์ แล้วเลือก "เพิ่มไปยังหน้าจอโฮม" ก่อน</p>
+    </section>
+
+    <section class="card">
+      <h2>Telegram</h2>
+      <ol class="steps">
+        <li>วาง token ที่ได้จาก @BotFather</li>
+        <li>ส่งข้อความอะไรก็ได้หา bot ของคุณ 1 ครั้ง</li>
+        <li>กด "หา chat id" แล้วกด "ทดสอบส่ง"</li>
+      </ol>
+      <div class="field"><label for="tgToken">Bot token</label><input id="tgToken" type="password" autocomplete="off" spellcheck="false"></div>
+      <div class="field"><label for="tgChat">Chat id</label><input id="tgChat" type="text" inputmode="numeric" autocomplete="off"></div>
+      <div class="row"><button class="btn" id="tgFind">หา chat id</button><button class="btn p" id="tgTest">ทดสอบส่ง</button></div>
+      <p class="note">token เก็บไว้ในเครื่องนี้เท่านั้น ไม่ได้อยู่บนเว็บหรือใน GitHub</p>
     </section>
 
     <section class="card">
       <h2>ลำดับการเข้า</h2>
-      <p class="note" style="font-size:15px;color:var(--ink)">ทิศ 15m → ราคาอยู่ฝั่งถูก/แพง → 5m กวาด liquidity → CHoCH กลับตามทิศ → OB (มี FVG ยิ่งดี) → รอแตะ OB → SL หลังไส้ sweep · TP ที่ High/Low ของ 15m · RR ≥ 1:2 · แพ้ 2 ไม้เลิก · ไม่เทรดคืนข่าวแดง</p>
+      <ol class="steps">
+        <li>ดูทิศ 15m แล้วหาเฉพาะฝั่งนั้น</li>
+        <li>ราคาต้องอยู่ฝั่งถูก (buy) หรือฝั่งแพง (sell)</li>
+        <li>5m กวาด liquidity (sweep)</li>
+        <li>5m เกิด CHoCH กลับตามทิศ 15m</li>
+        <li>มี OB จากขานั้น (มี FVG ยิ่งดี)</li>
+        <li>รอราคาย้อนมาแตะ OB</li>
+        <li>SL หลังไส้ sweep, TP ที่ high/low ของ 15m, RR อย่างน้อย 1:2</li>
+      </ol>
+      <p class="note">แพ้ 2 ไม้เลิกวันนั้น ไม่เทรดคืนข่าวแดง</p>
     </section>
   </div>
 </main>
-<div id="toast"></div>
+
+<div id="toasts" aria-live="polite"></div>
 
 <script src="https://cdn.jsdelivr.net/npm/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js"></script>
 <script src="smc.js"></script>

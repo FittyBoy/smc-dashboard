@@ -3,28 +3,57 @@
   const API = 'https://fapi.binance.com';
   const TH = 7 * 3600; // chart axis shows Thai time
   const SYMS = {
-    XAU: { sym: 'XAUUSDT', name: 'ทอง XAUUSD', minBuf: 0.5, gold: true, perLot: () => 100 },
-    BTC: { sym: 'BTCUSDT', name: 'BTCUSD', minBuf: 15, gold: false, perLot: () => +cfg.btcCs || 1 },
+    XAU: { sym: 'XAUUSDT', name: 'ทอง XAUUSD', short: 'ทอง', minBuf: 0.5, gold: true, perLot: () => 100 },
+    BTC: { sym: 'BTCUSDT', name: 'BTCUSD', short: 'BTC', minBuf: 15, gold: false, perLot: () => +cfg.btcCs || 1 },
   };
+  const LAYERS = ['struct', 'ob', 'fvg', 'eq', 'pd', 'sweep'];
   const $ = id => document.getElementById(id);
   const esc = s => String(s).replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
   const fmt = x => (x == null || isNaN(x) ? '-' : SMC.fmt(x));
+  const ICON_OK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
 
   const store = {
     get(k, d) { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } },
     set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { } },
   };
-  const cfg = Object.assign({ risk: 100, acct: 'cent', btcCs: 1, sound: true, alertForming: false, newsDay: '', tgToken: '', tgChat: '', view: 'XAU', tf: '5m' }, store.get('smc.cfg', {}));
+  const cfg = Object.assign({ risk: 100, acct: 'cent', btcCs: 1, sound: true, alertForming: false, newsDay: '', tgToken: '', tgChat: '', view: 'XAU', tf: '5m', layers: {} }, store.get('smc.cfg', {}));
+  LAYERS.forEach(l => { if (cfg.layers[l] === undefined) cfg.layers[l] = true; });
   const alerted = store.get('smc.alerted', {});
   const save = () => store.set('smc.cfg', cfg);
 
-  const S = { data: { XAU: {}, BTC: {} }, ev: {}, conf: {}, lastSetLen: 0, lastView: '' };
+  const S = { data: { XAU: {}, BTC: {} }, ev: {}, err: {}, conf: {}, lastSetLen: 0, firstT: 0, lastView: '' };
+
+  // ---------- toasts (ok / info auto-hide, err stays until closed) ----------
+  function toast(msg, type = 'info', sticky = type === 'err') {
+    const el = document.createElement('div');
+    el.className = `toast ${type}`;
+    el.innerHTML = `<p></p><button aria-label="ปิด"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button>`;
+    el.querySelector('p').textContent = msg;
+    const close = () => el.remove();
+    el.querySelector('button').onclick = close;
+    $('toasts').appendChild(el);
+    while ($('toasts').children.length > 3) $('toasts').firstChild.remove();
+    if (!sticky) setTimeout(close, type === 'alert' ? 12000 : 4000);
+  }
+  async function busy(btn, label, fn) {
+    const old = btn.innerHTML;
+    btn.disabled = true; btn.innerHTML = `<span class="spin"></span>${esc(label)}`;
+    try { await fn(); } finally { btn.disabled = false; btn.innerHTML = old; }
+  }
 
   // ---------- data ----------
+  async function getJSON(url, who) {
+    let r;
+    try { r = await fetch(url); } catch (e) { throw new Error(`${who}: ติดต่อไม่ได้ (${e.message}) เช็คอินเทอร์เน็ต`); }
+    if (!r.ok) {
+      let msg = ''; try { msg = (await r.json()).msg || ''; } catch { }
+      throw new Error(`${who} ตอบกลับ HTTP ${r.status}${msg ? ': ' + msg : ''}`);
+    }
+    return r.json();
+  }
   async function klines(sym, tf, limit) {
-    const r = await fetch(`${API}/fapi/v1/klines?symbol=${sym}&interval=${tf}&limit=${limit}`);
-    if (!r.ok) throw new Error(`Binance ${r.status}`);
-    return (await r.json()).map(k => ({ t: k[0] / 1000, o: +k[1], h: +k[2], l: +k[3], c: +k[4] }));
+    const k = await getJSON(`${API}/fapi/v1/klines?symbol=${sym}&interval=${tf}&limit=${limit}`, 'Binance');
+    return k.map(x => ({ t: x[0] / 1000, o: +x[1], h: +x[2], l: +x[3], c: +x[4] }));
   }
   function merge(arr, fresh) {
     for (const b of fresh) {
@@ -69,177 +98,250 @@
   // ---------- chart ----------
   const chart = LightweightCharts.createChart($('chart'), {
     autoSize: true,
-    layout: { background: { color: '#0b1430' }, textColor: '#c9d3ee', fontFamily: 'Sarabun, sans-serif' },
-    grid: { vertLines: { color: '#15204a' }, horzLines: { color: '#15204a' } },
-    rightPriceScale: { borderColor: '#26336a' },
-    timeScale: { borderColor: '#26336a', timeVisible: true, secondsVisible: false, rightOffset: 12 },
+    layout: { background: { color: '#0b1430' }, textColor: '#c9d3ee', fontFamily: '"Leelawadee UI","Segoe UI",sans-serif', fontSize: 13 },
+    grid: { vertLines: { color: '#14204a' }, horzLines: { color: '#14204a' } },
+    rightPriceScale: { borderColor: '#26336a', scaleMargins: { top: 0.08, bottom: 0.08 } },
+    timeScale: { borderColor: '#26336a', timeVisible: true, secondsVisible: false, rightOffset: 14 },
     crosshair: { mode: 0 },
   });
   const series = chart.addCandlestickSeries({ upColor: '#14b07a', downColor: '#E40046', borderVisible: false, wickUpColor: '#14b07a', wickDownColor: '#E40046' });
-  let planLines = [];
+  let planLines = [], planKey = '', markKey = '';
 
   function render() {
     const k = cfg.view, tf = cfg.tf, bars = S.data[k][tf], E = S.ev[k];
-    if (!bars || !E) return;
-    const viewKey = k + tf;
-    const data = bars.map(b => ({ time: b.t + TH, open: b.o, high: b.h, low: b.l, close: b.c }));
-    if (viewKey !== S.lastView || Math.abs(data.length - S.lastSetLen) > 1) {
-      series.setData(data);
-      series.applyOptions({ priceFormat: { type: 'price', precision: k === 'XAU' ? 2 : 1, minMove: k === 'XAU' ? 0.01 : 0.1 } });
-      if (viewKey !== S.lastView) chart.timeScale().setVisibleLogicalRange({ from: data.length - 160, to: data.length + 10 });
-      S.lastView = viewKey;
-    } else {
-      series.setData(data);
+    renderTiles();
+    if (!bars || !E) {
+      const err = S.err[k];
+      $('chartLoad').hidden = false;
+      $('chartLoad').classList.toggle('err', !!err);
+      $('chartLoad').querySelector('.spin').hidden = !!err;
+      $('chartMsg').textContent = err ? `ดึงราคาไม่ได้: ${err} (จะลองใหม่เองทุก 15 วินาที)` : 'กำลังโหลดราคาจาก Binance…';
+      return;
     }
-    S.lastSetLen = data.length;
+    $('chartLoad').hidden = true;
+    const viewKey = k + tf;
+    const bar = b => ({ time: b.t + TH, open: b.o, high: b.h, low: b.l, close: b.c });
+    const n = bars.length;
+    if (viewKey !== S.lastView || n < S.lastSetLen || n > S.lastSetLen + 1 || bars[0].t !== S.firstT) {
+      series.setData(bars.map(bar));
+      if (viewKey !== S.lastView) {
+        series.applyOptions({ priceFormat: { type: 'price', precision: k === 'XAU' ? 2 : 1, minMove: k === 'XAU' ? 0.01 : 0.1 } });
+        chart.timeScale().setVisibleLogicalRange({ from: n - 150, to: n + 14 });
+        S.lastView = viewKey;
+      }
+    } else {
+      // live tick: only touch the last one or two candles, so zoom/scroll is never disturbed
+      if (n === S.lastSetLen + 1) series.update(bar(bars[n - 2]));
+      series.update(bar(bars[n - 1]));
+    }
+    S.lastSetLen = n; S.firstT = bars[0].t;
     const A = tf === '15m' ? E.H : E.L;
-    series.setMarkers(A.sweeps.slice(-12).map(s => ({
+    // sweep markers: one per candle, newest 8 only
+    const seen = new Set(), sw = [];
+    for (let i = A.sweeps.length - 1; i >= 0 && sw.length < 8; i--) {
+      const s = A.sweeps[i];
+      if (seen.has(s.idx) || !bars[s.idx]) continue;
+      seen.add(s.idx); sw.unshift(s);
+    }
+    const marks = cfg.layers.sweep ? sw.map(s => ({
       time: bars[s.idx].t + TH, position: s.dir === 1 ? 'belowBar' : 'aboveBar',
       color: '#f5c400', shape: s.dir === 1 ? 'arrowUp' : 'arrowDown', text: 'sweep',
-    })));
-    planLines.forEach(l => series.removePriceLine(l));
-    planLines = [];
-    if (E.plan) {
-      const P = E.plan;
-      planLines.push(series.createPriceLine({ price: P.entry, color: '#ffffff', lineWidth: 1, lineStyle: 2, title: 'Entry' }));
-      planLines.push(series.createPriceLine({ price: P.sl, color: '#E40046', lineWidth: 1, lineStyle: 2, title: 'SL' }));
-      if (P.tp != null) planLines.push(series.createPriceLine({ price: P.tp, color: '#14b07a', lineWidth: 1, lineStyle: 2, title: 'TP' }));
+    })) : [];
+    const mk = JSON.stringify(marks);
+    if (mk !== markKey) { series.setMarkers(marks); markKey = mk; }
+    const P = E.plan, pk = P ? `${P.entry}|${P.sl}|${P.tp}` : '';
+    if (pk !== planKey) {
+      planLines.forEach(l => series.removePriceLine(l));
+      planLines = [];
+      if (P) {
+        planLines.push(series.createPriceLine({ price: P.entry, color: '#ffffff', lineWidth: 1, lineStyle: 2, title: 'Entry' }));
+        planLines.push(series.createPriceLine({ price: P.sl, color: '#ff4f7f', lineWidth: 1, lineStyle: 2, title: 'SL' }));
+        if (P.tp != null) planLines.push(series.createPriceLine({ price: P.tp, color: '#2fd99a', lineWidth: 1, lineStyle: 2, title: 'TP' }));
+      }
+      planKey = pk;
     }
-    draw();
+    buildScene(A);
     renderPanel();
   }
 
-  // overlay: structure lines, OB / FVG boxes, EQH/EQL, premium/discount — drawn on a canvas over the chart
-  const ov = $('ov');
-  function draw() {
-    const k = cfg.view, tf = cfg.tf, E = S.ev[k];
-    const ctx = ov.getContext('2d'), w = ov.clientWidth, h = ov.clientHeight, dpr = window.devicePixelRatio || 1;
-    if (ov.width !== Math.round(w * dpr) || ov.height !== Math.round(h * dpr)) { ov.width = Math.round(w * dpr); ov.height = Math.round(h * dpr); }
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, w, h);
-    if (!E) return;
-    const A = tf === '15m' ? E.H : E.L;
-    const ts = chart.timeScale();
-    const pw = w - chart.priceScale('right').width(), ph = h - ts.height();
-    const X = i => ts.logicalToCoordinate(i), Y = p => series.priceToCoordinate(p);
-    ctx.save();
-    ctx.beginPath(); ctx.rect(0, 0, pw, ph); ctx.clip();
-    ctx.font = '12px Sarabun, sans-serif';
-    ctx.textBaseline = 'middle';
-
-    const box = (i0, top, bot, fill, stroke, label) => {
-      const x0 = X(i0), y0 = Y(top), y1 = Y(bot);
-      if (x0 == null || y0 == null || y1 == null) return;
-      ctx.fillStyle = fill; ctx.fillRect(x0, y0, pw - x0, y1 - y0);
-      if (stroke) { ctx.strokeStyle = stroke; ctx.strokeRect(x0, y0, pw - x0, y1 - y0); }
-      if (label) { ctx.fillStyle = '#dfe6ff'; ctx.textAlign = 'right'; ctx.fillText(label, pw - 6, (y0 + y1) / 2); }
-    };
-    // premium / discount from the swing range
+  // ---------- overlay ----------
+  // The SMC drawings are a series primitive: the chart draws them itself, in the same frame as the candles,
+  // so they stay glued to price while zooming / scrolling. The scene is built once per data update (bar index + price);
+  // the renderer only converts it to pixels.
+  const FONT = '"Leelawadee UI","Segoe UI",sans-serif';
+  let scene = { boxes: [], lines: [], marks: [] };
+  function buildScene(A) {
+    const L = cfg.layers, boxes = [], lines = [], marks = [];
     const R = A.range;
-    if (R.top != null && R.btm != null) {
+    if (L.pd && R.top != null && R.btm != null) {
       const i0 = Math.min(R.topIdx, R.btmIdx), span = R.top - R.btm;
-      box(i0, R.top, R.top - 0.05 * span, 'rgba(228,0,70,.13)', null, 'Premium');
-      box(i0, R.btm + 0.05 * span, R.btm, 'rgba(20,176,122,.13)', null, 'Discount');
-      const ye = Y(A.eq), xe = X(i0);
-      if (ye != null && xe != null) {
-        ctx.strokeStyle = 'rgba(255,255,255,.35)'; ctx.setLineDash([3, 4]);
-        ctx.beginPath(); ctx.moveTo(xe, ye); ctx.lineTo(pw, ye); ctx.stroke(); ctx.setLineDash([]);
-        ctx.fillStyle = '#c9d3ee'; ctx.textAlign = 'right'; ctx.fillText('Equilibrium', pw - 6, ye - 8);
-      }
+      boxes.push({ i0, top: R.top, bot: R.top - 0.05 * span, fill: 'rgba(228,0,70,.16)', label: 'Premium', pri: 5 });
+      boxes.push({ i0, top: R.btm + 0.05 * span, bot: R.btm, fill: 'rgba(20,176,122,.16)', label: 'Discount', pri: 5 });
+      lines.push({ i0, i1: null, p: A.eq, col: 'rgba(255,255,255,.4)', dash: [3, 4], text: 'Equilibrium', at: 'right', pri: 6, lcol: '#c9d3ee' });
       const bull = A.swing.trend === 1;
-      label(X(R.topIdx), Y(R.top) - 10, bull ? 'Weak High' : 'Strong High', '#ff8fae');
-      label(X(R.btmIdx), Y(R.btm) + 10, bull ? 'Strong Low' : 'Weak Low', '#7ee2b8');
+      marks.push({ i: R.topIdx, p: R.top, dy: -10, text: bull ? 'Weak High' : 'Strong High', col: '#ff8fae', pri: 1 });
+      marks.push({ i: R.btmIdx, p: R.btm, dy: 11, text: bull ? 'Strong Low' : 'Weak Low', col: '#7ee2b8', pri: 1 });
     }
-    // order blocks (live only): swing stronger, internal lighter
-    const obs = (list, n, a) => {
-      [1, -1].forEach(d => list.filter(o => o.dir === d && o.mitigated === null).slice(-n).forEach(o =>
-        box(o.idx, o.top, o.bottom, d === 1 ? `rgba(20,176,122,${a})` : `rgba(228,0,70,${a})`, d === 1 ? 'rgba(20,176,122,.6)' : 'rgba(228,0,70,.6)', '')));
-    };
-    obs(A.swing.obs, 2, 0.28);
-    obs(A.internal.obs, 3, 0.16);
-    // fair value gaps (live)
-    A.fvg.filter(f => f.mitigated === null).slice(-6).forEach(f => box(f.idx, f.top, f.bottom, 'rgba(245,196,0,.16)', null, 'FVG'));
-    // equal highs / lows
-    A.eqs.slice(-6).forEach(e => line(e.from, e.to, e.level, e.type === 'EQH' ? '#ff8fae' : '#7ee2b8', [2, 3], e.type));
-    // structure
-    A.internal.events.slice(-8).forEach(e => line(e.from, e.to, e.level, e.dir === 1 ? '#14b07a' : '#E40046', [4, 3], e.type));
-    A.swing.events.slice(-6).forEach(e => line(e.from, e.to, e.level, e.dir === 1 ? '#14b07a' : '#E40046', [], e.type, true));
-    ctx.restore();
-
-    function line(i0, i1, p, col, dash, text, bold) {
-      const x0 = X(i0), x1 = X(i1), y = Y(p);
-      if (x0 == null || x1 == null || y == null) return;
-      ctx.strokeStyle = col; ctx.lineWidth = bold ? 1.6 : 1; ctx.setLineDash(dash);
-      ctx.beginPath(); ctx.moveTo(x0, y); ctx.lineTo(x1, y); ctx.stroke(); ctx.setLineDash([]);
-      ctx.fillStyle = col; ctx.textAlign = 'center';
-      ctx.font = bold ? '600 12px Sarabun, sans-serif' : '11px Sarabun, sans-serif';
-      ctx.fillText(text, (x0 + x1) / 2, y - 8);
-      ctx.font = '12px Sarabun, sans-serif';
+    if (L.ob) {
+      const obs = (list, n, a, tag) => [1, -1].forEach(d => list.filter(o => o.dir === d && o.mitigated === null).slice(-n).forEach(o =>
+        boxes.push({ i0: o.idx, top: o.top, bot: o.bottom, fill: d === 1 ? `rgba(20,176,122,${a})` : `rgba(228,0,70,${a})`, stroke: d === 1 ? 'rgba(20,176,122,.7)' : 'rgba(228,0,70,.7)', label: tag, left: true, pri: 4 })));
+      obs(A.internal.obs, 3, 0.15, 'OB');
+      obs(A.swing.obs, 2, 0.3, 'Swing OB');
     }
-    function label(x, y, text, col) {
-      if (x == null || y == null) return;
-      ctx.fillStyle = col; ctx.textAlign = 'left'; ctx.fillText(text, x + 4, y);
+    if (L.fvg) A.fvg.filter(f => f.mitigated === null).slice(-6).forEach(f => boxes.push({ i0: f.idx, top: f.top, bot: f.bottom, fill: 'rgba(245,196,0,.18)', label: 'FVG', pri: 5 }));
+    if (L.eq) A.eqs.slice(-4).forEach(e => { const c = e.type === 'EQH' ? '#ff8fae' : '#7ee2b8'; lines.push({ i0: e.from, i1: e.to, p: e.level, col: c, dash: [2, 3], text: e.type, pri: 3 }); });
+    if (L.struct) {
+      A.internal.events.slice(-6).forEach(e => lines.push({ i0: e.from, i1: e.to, p: e.level, col: e.dir === 1 ? '#2fd99a' : '#ff4f7f', dash: [4, 3], text: e.type, pri: 2 }));
+      A.swing.events.slice(-6).forEach(e => lines.push({ i0: e.from, i1: e.to, p: e.level, col: e.dir === 1 ? '#2fd99a' : '#ff4f7f', dash: [], text: e.type, bold: true, pri: 0 }));
+    }
+    scene = { boxes, lines, marks };
+    overlay.update();
+  }
+  const X = i => chart.timeScale().logicalToCoordinate(i), Y = p => series.priceToCoordinate(p);
+  function drawBoxes(ctx, pw) {
+    for (const b of scene.boxes) {
+      const x0 = X(b.i0), y0 = Y(b.top), y1 = Y(b.bot);
+      if (x0 == null || y0 == null || y1 == null || x0 > pw) continue;
+      ctx.fillStyle = b.fill; ctx.fillRect(x0, y0, pw - x0, y1 - y0);
+      if (b.stroke) { ctx.strokeStyle = b.stroke; ctx.lineWidth = 1; ctx.strokeRect(Math.round(x0) + 0.5, Math.round(y0) + 0.5, pw - x0, Math.round(y1 - y0)); }
     }
   }
-  chart.timeScale().subscribeVisibleLogicalRangeChange(() => requestAnimationFrame(draw));
-  chart.subscribeCrosshairMove(() => requestAnimationFrame(draw));
-  new ResizeObserver(() => requestAnimationFrame(draw)).observe($('chartWrap'));
-  setInterval(draw, 1000);
+  function drawLinesAndLabels(ctx, pw, ph) {
+    const labels = [];
+    for (const l of scene.lines) {
+      const x0 = X(l.i0), x1 = l.i1 == null ? pw : X(l.i1), y = Y(l.p);
+      if (x0 == null || x1 == null || y == null || x1 < 0 || x0 > pw) continue;
+      ctx.strokeStyle = l.col; ctx.lineWidth = l.bold ? 2 : 1; ctx.setLineDash(l.dash);
+      ctx.beginPath(); ctx.moveTo(x0, Math.round(y) + 0.5); ctx.lineTo(x1, Math.round(y) + 0.5); ctx.stroke();
+      ctx.setLineDash([]);
+      if (l.at === 'right') labels.push({ text: l.text, x: pw - 6, y: y - 9, align: 'right', col: l.lcol, pri: l.pri });
+      else labels.push({ text: l.text, x: (Math.max(x0, 0) + Math.min(x1, pw)) / 2, y: y - 9, align: 'center', col: l.col, pri: l.pri, bold: l.bold });
+    }
+    for (const b of scene.boxes) {
+      const x0 = X(b.i0), y0 = Y(b.top), y1 = Y(b.bot);
+      if (!b.label || x0 == null || y0 == null || y1 == null || Math.abs(y1 - y0) < 11) continue;
+      labels.push(b.left ? { text: b.label, x: Math.max(x0, 0) + 5, y: (y0 + y1) / 2, align: 'left', col: '#e9edf7', pri: b.pri }
+        : { text: b.label, x: pw - 6, y: (y0 + y1) / 2, align: 'right', col: '#e9edf7', pri: b.pri });
+    }
+    for (const m of scene.marks) {
+      const x = X(m.i), y = Y(m.p);
+      if (x != null && y != null) labels.push({ text: m.text, x: x + 4, y: y + m.dy, align: 'left', col: m.col, pri: m.pri });
+    }
+    // most important first; skip any label that would overlap another or fall off the plot
+    ctx.textBaseline = 'middle';
+    const placed = [];
+    labels.sort((a, b) => a.pri - b.pri).forEach(l => {
+      ctx.font = `${l.bold ? 700 : 600} ${l.bold ? 13 : 12}px ${FONT}`;
+      const tw = ctx.measureText(l.text).width;
+      const x0 = l.align === 'left' ? l.x : l.align === 'right' ? l.x - tw : l.x - tw / 2;
+      const r = { a: x0 - 2, b: x0 + tw + 2, c: l.y - 8, d: l.y + 8 };
+      if (r.a < 0 || r.b > pw || r.c < 0 || r.d > ph) return;
+      if (placed.some(q => r.a < q.b && r.b > q.a && r.c < q.d && r.d > q.c)) return;
+      placed.push(r);
+      ctx.fillStyle = 'rgba(11,20,48,.72)'; ctx.fillRect(r.a, r.c + 1, r.b - r.a, r.d - r.c - 2);
+      ctx.fillStyle = l.col; ctx.textAlign = l.align; ctx.fillText(l.text, l.x, l.y);
+    });
+  }
+  const view = (z, fn) => ({
+    zOrder: () => z,
+    renderer: () => ({ draw: t => t.useMediaCoordinateSpace(({ context, mediaSize }) => { context.save(); fn(context, mediaSize.width, mediaSize.height); context.restore(); }) }),
+  });
+  const overlay = {
+    _req: null,
+    _views: [view('bottom', drawBoxes), view('top', drawLinesAndLabels)],
+    attached(p) { this._req = p.requestUpdate; },
+    detached() { this._req = null; },
+    paneViews() { return this._views; },
+    update() { if (this._req) this._req(); },
+  };
+  series.attachPrimitive(overlay);
 
   // ---------- panel ----------
-  const NAMES = { bias: 'ทิศ 15m', zone: 'ราคาอยู่ฝั่งถูก/แพง', sweep: 'Sweep (5m)', choch: 'CHoCH กลับตามทิศ (5m)', ob: 'OB (+FVG)', retest: 'แตะ OB', rr: 'RR ≥ 1:2' };
+  const NAMES = { bias: 'ทิศ 15m', zone: 'ราคาอยู่ฝั่งถูก/แพง', sweep: 'Sweep บน 5m', choch: 'CHoCH กลับตามทิศ (5m)', ob: 'Order Block (+FVG)', retest: 'ราคาแตะ OB', rr: 'RR อย่างน้อย 1:2' };
   function statusOf(k) {
     const E = S.ev[k];
-    if (!E) return { cls: '', text: 'กำลังโหลด…' };
-    if (SYMS[k].gold && goldClosed()) return { cls: 'blocked', text: 'ตลาดทองปิด' };
+    if (!E) return S.err[k] ? { cls: 'blocked', text: 'ดึงราคาไม่ได้' } : { cls: '', text: 'โหลด' };
+    if (SYMS[k].gold && goldClosed()) return { cls: 'blocked', text: 'ตลาดปิด' };
     if (newsToday()) return { cls: 'blocked', text: 'วันข่าวแดง' };
     if (E.ready) return { cls: 'ready', text: 'Setup ครบ' };
     if (E.forming) return { cls: 'forming', text: 'รอแตะ OB' };
-    return { cls: '', text: 'เฝ้าดู' };
+    const n = Object.values(E.items).filter(v => v.ok).length;
+    return { cls: '', text: `เฝ้าดู ${n}/7` };
+  }
+  function nextStep(k, E) {
+    const it = E.items, buy = E.dir === 1;
+    if (SYMS[k].gold && goldClosed()) return 'ตลาดทองปิด (เสาร์-อาทิตย์) เปิดอีกครั้งเช้าวันจันทร์';
+    if (newsToday()) return 'วันนี้มีข่าวแดง พักเทรด';
+    if (!it.bias.ok) return 'โครงสร้าง 15m ยังไม่ชัด รอก่อน';
+    if (!it.zone.ok) return buy ? 'ขาขึ้น แต่ราคายังอยู่ฝั่งแพง รอให้ย่อลงมาฝั่งถูกก่อนหา buy' : 'ขาลง แต่ราคายังอยู่ฝั่งถูก รอให้เด้งขึ้นไปฝั่งแพงก่อนหา sell';
+    if (!it.sweep.ok) return buy ? 'อยู่ฝั่งถูกแล้ว รอราคากวาด low บน 5m' : 'อยู่ฝั่งแพงแล้ว รอราคากวาด high บน 5m';
+    if (!it.choch.ok) return buy ? 'มี sweep แล้ว รอ CHoCH ขึ้นบน 5m' : 'มี sweep แล้ว รอ CHoCH ลงบน 5m';
+    if (!it.ob.ok) return 'มี CHoCH แล้ว รอ OB ที่ยังไม่ถูกแตะ';
+    if (!it.retest.ok) return `รอราคาย้อนมาแตะ ${it.ob.val}`;
+    if (!it.rr.ok) return `RR แค่ ${it.rr.val} ไม่ถึง 1:2 ข้ามไม้นี้`;
+    return `Setup ${buy ? 'BUY' : 'SELL'} ครบ ดูกราฟยืนยันเอง แล้วตั้ง SL ก่อนกด`;
+  }
+  function renderTiles() {
+    for (const k of Object.keys(SYMS)) {
+      const E = S.ev[k], st = statusOf(k);
+      $('p' + k).textContent = E ? fmt(E.price) : '-';
+      const b = $('s' + k); b.className = `badge ${st.cls}`; b.textContent = st.text;
+    }
   }
   function renderPanel() {
     const k = cfg.view, E = S.ev[k];
     if (!E) return;
-    $('price').textContent = `${SYMS[k].name} ${fmt(E.price)}`;
     const st = statusOf(k);
-    $('status').className = st.cls; $('status').textContent = st.text;
-    $('ckTitle').textContent = `Checklist · ${SYMS[k].name}`;
+    $('status').className = `badge ${st.cls}`; $('status').textContent = st.text;
+    $('ckTitle').textContent = `Setup ${SYMS[k].name}`;
+    $('next').textContent = nextStep(k, E);
+    const warn = E.dir !== 0 && E.h1 !== 0 && E.h1 !== E.dir;
+    $('warn').hidden = !warn;
+    if (warn) $('warn').textContent = `1H เป็น${E.h1 === 1 ? 'ขาขึ้น' : 'ขาลง'} สวนกับ 15m ระวัง ไม้นี้เสี่ยงกว่าปกติ`;
+    const entries = Object.entries(E.items), n = entries.filter(([, v]) => v.ok).length;
+    $('progBar').style.width = `${n / 7 * 100}%`;
+    $('progTxt').textContent = `${n}/7`;
+    const cur = entries.findIndex(([, v]) => !v.ok);
+    $('check').innerHTML = entries.map(([key, v], i) =>
+      `<li class="${v.ok ? 'ok' : ''} ${i === cur ? 'cur' : ''}"><b class="m">${v.ok ? ICON_OK : i + 1}</b><span>${NAMES[key]}</span><span class="v">${esc(v.val)}</span></li>`).join('');
     const kz = killzone();
     const info = [
-      ['1H ทิศเดียวกัน', E.h1 === E.dir && E.dir !== 0, E.h1 === 1 ? 'ขาขึ้น' : E.h1 === -1 ? 'ขาลง' : 'ไม่ชัด'],
-      ['เวลา killzone', !!kz, kz || 'นอกช่วง'],
-      [SYMS[k].gold ? 'ตลาดทองเปิด' : 'ไม่ใช่วันหยุด', SYMS[k].gold ? !goldClosed() : !weekend(), SYMS[k].gold ? (goldClosed() ? 'ปิด' : 'เปิด') : (weekend() ? 'เสาร์-อาทิตย์ ระวัง' : 'ปกติ')],
+      ['1H ทิศเดียวกับ 15m', E.h1 === E.dir && E.dir !== 0, E.h1 === 1 ? 'ขาขึ้น' : E.h1 === -1 ? 'ขาลง' : 'ไม่ชัด'],
+      ['ช่วง killzone', !!kz, kz || 'นอกช่วง'],
+      SYMS[k].gold ? ['ตลาดทองเปิด', !goldClosed(), goldClosed() ? 'ปิด' : 'เปิด'] : ['วันธรรมดา', !weekend(), weekend() ? 'เสาร์-อาทิตย์ ระวัง' : 'ปกติ'],
       ['ไม่มีข่าวแดงวันนี้', !newsToday(), newsToday() ? 'มีข่าว' : 'ตามที่ตั้งไว้'],
     ];
-    $('check').innerHTML = Object.entries(E.items).map(([key, v], i) =>
-      `<li class="${v.ok ? 'ok' : ''}"><b class="m">${v.ok ? '✓' : i + 1}</b><span>${NAMES[key]}</span><span class="v">${esc(v.val)}</span></li>`).join('') +
-      info.map(([n, ok, v]) => `<li class="info ${ok ? 'ok' : ''}"><b class="m">${ok ? '✓' : '·'}</b><span>${n}</span><span class="v">${esc(v)}</span></li>`).join('');
+    $('info').innerHTML = info.map(([t, ok, v]) =>
+      `<li class="${ok ? 'ok' : 'bad'}"><b class="m">${ok ? ICON_OK : '!'}</b><span>${t}</span><span class="v">${esc(v)}</span></li>`).join('');
+
     const P = E.plan;
     $('planCard').hidden = !P;
     if (P) {
       const unit = cfg.acct === 'cent' ? 'USC' : 'USD';
+      $('planSide').textContent = P.dir === 1 ? 'BUY' : 'SELL';
+      $('planSide').className = `badge ${P.dir === 1 ? '' : 'ready'}`;
       $('plan').innerHTML = [
-        ['ฝั่ง', P.dir === 1 ? 'BUY' : 'SELL'], ['Entry (ขอบ OB)', fmt(P.entry)], ['SL', fmt(P.sl)], ['TP', fmt(P.tp)],
-        ['ระยะ SL', `$${fmt(P.risk)}`], ['RR', `1:${P.rr.toFixed(1)}`],
-      ].map(([a, b]) => `<div><small>${a}</small><b>${b}</b></div>`).join('');
+        ['Entry (ขอบ OB)', fmt(P.entry), ''], ['SL', fmt(P.sl), 'sl'], ['TP', fmt(P.tp), 'tp'],
+        ['ระยะ SL', `$${fmt(P.risk)}`, ''], ['RR', `1:${P.rr.toFixed(1)}`, ''], ['TP ไกล', fmt(P.tp2), ''],
+      ].map(([a, b, c]) => `<div class="${c}"><small>${a}</small><b>${b}</b></div>`).join('');
       const raw = (+cfg.risk || 0) / (P.risk * SYMS[k].perLot());
       const lot = Math.floor(raw * 100) / 100;
       $('lot').innerHTML = lot >= 0.01
-        ? `เสี่ยง ${esc(cfg.risk)} ${unit} → เปิดได้ไม่เกิน <b>${lot.toFixed(2)} lot</b>`
-        : `เงินเสี่ยง ${esc(cfg.risk)} ${unit} ไม่พอสำหรับ 0.01 lot ที่ SL นี้ → <b>ข้ามไม้นี้</b>`;
+        ? `เสี่ยง ${esc(cfg.risk)} ${unit} เปิดได้ไม่เกิน <b>${lot.toFixed(2)} lot</b>`
+        : `เงินเสี่ยง ${esc(cfg.risk)} ${unit} ไม่พอสำหรับ 0.01 lot ที่ SL นี้ <b>ข้ามไม้นี้</b>`;
     }
     const c = S.conf, rows = [];
     if (k === 'BTC') {
-      rows.push(['Funding rate (8 ชม.)', c.funding != null ? `${(c.funding * 100).toFixed(4)}% ${c.funding > 0.0005 ? '· long แออัด' : c.funding < -0.0003 ? '· short แออัด' : '· ปกติ'}` : '-']);
-      rows.push(['Long/Short (บัญชีรายย่อย)', c.ls != null ? `${c.ls.toFixed(2)} ${c.ls > 2 ? '· คน long เยอะ' : c.ls < 0.8 ? '· คน short เยอะ' : ''}` : '-']);
+      rows.push(['Funding rate (8 ชม.)', c.funding != null ? `${(c.funding * 100).toFixed(4)}% ${c.funding > 0.0005 ? '(long แออัด)' : c.funding < -0.0003 ? '(short แออัด)' : '(ปกติ)'}` : '-']);
+      rows.push(['Long/Short บัญชีรายย่อย', c.ls != null ? `${c.ls.toFixed(2)} ${c.ls > 2 ? '(คน long เยอะ)' : c.ls < 0.8 ? '(คน short เยอะ)' : ''}` : '-']);
       rows.push(['OI เปลี่ยนใน 1 ชม.', c.oiChg != null ? `${c.oiChg > 0 ? '+' : ''}${c.oiChg.toFixed(2)}%` : '-']);
       if (c.opt) {
-        rows.push([`Option หมดอายุ ${c.opt.exp}`, `max pain ${fmt(c.opt.mp)}`]);
+        rows.push([`Max pain (หมดอายุ ${c.opt.exp})`, fmt(c.opt.mp)]);
         rows.push(['Put ก้อนใหญ่', c.opt.puts.map(fmt).join(', ')]);
         rows.push(['Call ก้อนใหญ่', c.opt.calls.map(fmt).join(', ')]);
       }
     } else {
-      rows.push(['DXY (สวนทางกับทอง)', '<a href="https://www.tradingview.com/chart/?symbol=TVC%3ADXY" target="_blank" rel="noopener">เปิดดูใน TradingView</a>']);
+      rows.push(['DXY (มักสวนทางกับทอง)', '<a href="https://www.tradingview.com/chart/?symbol=TVC%3ADXY" target="_blank" rel="noopener">เปิดใน TradingView</a>']);
       rows.push(['Funding XAUUSDT', c.xauFunding != null ? `${(c.xauFunding * 100).toFixed(4)}%` : '-']);
     }
     $('conf').innerHTML = rows.map(([a, b]) => `<span>${a}</span><span>${b}</span>`).join('');
@@ -249,20 +351,21 @@
   async function loadConf() {
     try {
       const [pi, ls, oi, px] = await Promise.all([
-        fetch(`${API}/fapi/v1/premiumIndex?symbol=BTCUSDT`).then(r => r.json()),
-        fetch(`${API}/futures/data/globalLongShortAccountRatio?symbol=BTCUSDT&period=5m&limit=1`).then(r => r.json()),
-        fetch(`${API}/futures/data/openInterestHist?symbol=BTCUSDT&period=5m&limit=13`).then(r => r.json()),
-        fetch(`${API}/fapi/v1/premiumIndex?symbol=XAUUSDT`).then(r => r.json()),
+        getJSON(`${API}/fapi/v1/premiumIndex?symbol=BTCUSDT`, 'Binance'),
+        getJSON(`${API}/futures/data/globalLongShortAccountRatio?symbol=BTCUSDT&period=5m&limit=1`, 'Binance'),
+        getJSON(`${API}/futures/data/openInterestHist?symbol=BTCUSDT&period=5m&limit=13`, 'Binance'),
+        getJSON(`${API}/fapi/v1/premiumIndex?symbol=XAUUSDT`, 'Binance'),
       ]);
       S.conf.funding = +pi.lastFundingRate;
       S.conf.ls = +ls[0].longShortRatio;
       S.conf.oiChg = (oi[oi.length - 1].sumOpenInterest / oi[0].sumOpenInterest - 1) * 100;
       S.conf.xauFunding = +px.lastFundingRate;
     } catch (e) { console.warn('conf', e); }
+    renderPanel();
   }
   async function loadOptions() {
     try {
-      const r = await fetch('https://www.deribit.com/api/v2/public/get_book_summary_by_currency?currency=BTC&kind=option').then(r => r.json());
+      const r = await getJSON('https://www.deribit.com/api/v2/public/get_book_summary_by_currency?currency=BTC&kind=option', 'Deribit');
       const byExp = {};
       for (const x of r.result) {
         const [, exp, k, cp] = x.instrument_name.split('-');
@@ -284,6 +387,7 @@
       const top = i => ks.slice().sort((a, b) => st[b][i] - st[a][i]).slice(0, 3);
       S.conf.opt = { exp: fri, mp, calls: top(0), puts: top(1) };
     } catch (e) { console.warn('options', e); }
+    renderPanel();
   }
 
   // ---------- alerts ----------
@@ -300,15 +404,17 @@
       });
     } catch { }
   }
-  function toast(msg) {
-    const t = $('toast'); t.textContent = msg; t.style.display = 'block';
-    clearTimeout(toast.h); toast.h = setTimeout(() => (t.style.display = 'none'), 8000);
-  }
   async function telegram(text) {
-    if (!cfg.tgToken || !cfg.tgChat) return false;
+    if (!cfg.tgToken) throw new Error('ยังไม่ได้ใส่ bot token');
+    if (!cfg.tgChat) throw new Error('ยังไม่มี chat id กด "หา chat id" ก่อน');
     const body = new URLSearchParams({ chat_id: cfg.tgChat, text });
-    const r = await fetch(`https://api.telegram.org/bot${encodeURIComponent(cfg.tgToken)}/sendMessage`, { method: 'POST', body });
-    return r.ok;
+    let r;
+    try { r = await fetch(`https://api.telegram.org/bot${encodeURIComponent(cfg.tgToken)}/sendMessage`, { method: 'POST', body }); }
+    catch (e) { throw new Error(`ติดต่อ Telegram ไม่ได้ (${e.message}) เน็ตนี้อาจบล็อก Telegram`); }
+    if (!r.ok) {
+      let d = ''; try { d = (await r.json()).description || ''; } catch { }
+      throw new Error(`Telegram ตอบกลับ HTTP ${r.status}${d ? ': ' + d : ''}`);
+    }
   }
   function checkAlert(k, E) {
     if (!E.key || (!E.ready && !(E.forming && cfg.alertForming))) return;
@@ -320,29 +426,38 @@
     for (const x in alerted) if (Date.now() - alerted[x] > 3 * 86400e3) delete alerted[x];
     store.set('smc.alerted', alerted);
     const P = E.plan, side = E.dir === 1 ? 'BUY' : 'SELL';
-    const head = kind === 'ready' ? `✅ ${SYMS[k].name} setup ครบ (${side})` : `⏳ ${SYMS[k].name} กำลังก่อตัว รอแตะ OB (${side})`;
+    const head = kind === 'ready' ? `${SYMS[k].name} setup ครบ (${side})` : `${SYMS[k].name} กำลังก่อตัว รอแตะ OB (${side})`;
     const body = P ? `Entry ~${fmt(P.entry)}  SL ${fmt(P.sl)}  TP ${fmt(P.tp)}  RR 1:${P.rr.toFixed(1)}` : '';
     const time = thaiNow().toISOString().slice(11, 16);
-    const text = `${head}\n${body}\n${E.items.ob.val}\nเวลา ${time} (ไทย) · ดูกราฟยืนยันก่อนเข้า ตั้ง SL ทุกครั้ง`;
-    beep(); toast(head);
-    try { if ('Notification' in window && Notification.permission === 'granted') new Notification(head, { body }); } catch { }
-    telegram(text).catch(() => { });
+    const text = `${kind === 'ready' ? '✅' : '⏳'} ${head}\n${body}\n${E.items.ob.val}\nเวลา ${time} (ไทย) ดูกราฟยืนยันก่อนเข้า ตั้ง SL ทุกครั้ง`;
+    beep(); toast(`${head}\n${body}`, 'alert');
+    try { if ('Notification' in window && Notification.permission === 'granted') new Notification(head, { body, icon: 'icon.svg' }); } catch { }
+    if (cfg.tgToken && cfg.tgChat) telegram(text).catch(e => toast(`ส่ง Telegram ไม่สำเร็จ: ${e.message}`, 'err'));
   }
 
   // ---------- settings ----------
+  function seg(id, get, set) {
+    const el = $(id);
+    const paint = () => [...el.children].forEach(x => x.classList.toggle('on', x.dataset.k === get()));
+    el.addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; set(b.dataset.k); paint(); });
+    paint();
+  }
   function bindSettings() {
-    const map = { risk: 'value', acct: 'value', btcCs: 'value', tgToken: 'value', tgChat: 'value', sound: 'checked', alertForming: 'checked' };
+    const map = { risk: 'value', btcCs: 'value', tgToken: 'value', tgChat: 'value', sound: 'checked', alertForming: 'checked' };
     for (const [id, prop] of Object.entries(map)) {
       $(id)[prop] = cfg[id];
-      $(id).addEventListener('change', () => { cfg[id] = $(id)[prop]; save(); renderPanel(); });
+      $(id).addEventListener('change', () => { cfg[id] = typeof cfg[id] === 'string' ? $(id)[prop].trim() : $(id)[prop]; save(); renderPanel(); });
     }
+    const riskHint = () => ($('riskHint').textContent = `หน่วย ${cfg.acct === 'cent' ? 'USC (100 USC = 1 USD)' : 'USD'} ใช้คำนวณ lot สูงสุดในการ์ดแผน`);
+    seg('acctSeg', () => cfg.acct, v => { cfg.acct = v; save(); riskHint(); renderPanel(); });
+    riskHint();
     $('newsDay').checked = newsToday();
-    $('newsDay').addEventListener('change', () => { cfg.newsDay = $('newsDay').checked ? todayTH() : ''; save(); renderPanel(); });
+    $('newsDay').addEventListener('change', () => { cfg.newsDay = $('newsDay').checked ? todayTH() : ''; save(); render(); });
     $('notifBtn').addEventListener('click', async () => {
       beep();
-      if (!('Notification' in window)) return toast('เบราว์เซอร์นี้ไม่รองรับ (iPhone: กด "เพิ่มไปยังหน้าจอโฮม" ก่อน)');
+      if (!('Notification' in window)) return toast('เบราว์เซอร์นี้ไม่รองรับการแจ้งเตือน บน iPhone ต้องกด "เพิ่มไปยังหน้าจอโฮม" แล้วเปิดจากไอคอนก่อน', 'err');
       const p = await Notification.requestPermission();
-      toast(p === 'granted' ? 'เปิดการแจ้งเตือนแล้ว' : 'ไม่ได้รับอนุญาตให้แจ้งเตือน');
+      toast(p === 'granted' ? 'เปิดการแจ้งเตือนแล้ว' : 'เบราว์เซอร์ไม่อนุญาตให้แจ้งเตือน เปิดได้ในการตั้งค่าเว็บไซต์ของเบราว์เซอร์', p === 'granted' ? 'ok' : 'err');
     });
     let lock = null;
     $('wakeBtn').addEventListener('click', async () => {
@@ -350,41 +465,61 @@
         if (lock) { await lock.release(); lock = null; $('wakeBtn').textContent = 'เปิดจอค้างไว้'; return; }
         lock = await navigator.wakeLock.request('screen');
         $('wakeBtn').textContent = 'ปิดจอค้าง';
+        toast('จอจะค้างไว้ตราบที่เปิดหน้านี้อยู่', 'ok');
         lock.addEventListener('release', () => { lock = null; $('wakeBtn').textContent = 'เปิดจอค้างไว้'; });
-      } catch { toast('เปิดจอค้างไม่ได้บนเบราว์เซอร์นี้'); }
+      } catch (e) { toast(`เปิดจอค้างไม่ได้: ${e.message || 'เบราว์เซอร์นี้ไม่รองรับ'}`, 'err'); }
     });
-    $('tgFind').addEventListener('click', async () => {
+    $('tgFind').addEventListener('click', () => busy($('tgFind'), 'กำลังหา…', async () => {
+      if (!cfg.tgToken) return toast('วาง bot token ก่อน', 'err');
       try {
-        const r = await fetch(`https://api.telegram.org/bot${encodeURIComponent(cfg.tgToken)}/getUpdates`).then(r => r.json());
-        const ids = [...new Set((r.result || []).map(u => (u.message || u.channel_post || {}).chat?.id).filter(Boolean))];
-        if (!ids.length) return toast('ยังไม่เจอ ส่งข้อความหา bot ก่อนแล้วกดใหม่');
+        const r = await fetch(`https://api.telegram.org/bot${encodeURIComponent(cfg.tgToken)}/getUpdates`);
+        const d = await r.json();
+        if (!r.ok) return toast(`Telegram ตอบกลับ HTTP ${r.status}: ${d.description || ''} (เช็ค token)`, 'err');
+        const ids = [...new Set((d.result || []).map(u => (u.message || u.channel_post || {}).chat?.id).filter(Boolean))];
+        if (!ids.length) return toast('ยังไม่เจอข้อความ ส่งข้อความหา bot ก่อน แล้วกดใหม่', 'err');
         cfg.tgChat = String(ids[ids.length - 1]); $('tgChat').value = cfg.tgChat; save();
-        toast('ได้ chat id แล้ว');
-      } catch { toast('ติดต่อ Telegram ไม่ได้ (เช็ค token หรือเน็ต)'); }
-    });
-    $('tgTest').addEventListener('click', async () => {
-      try { toast((await telegram('ทดสอบจาก SMC Desk ✅')) ? 'ส่ง Telegram สำเร็จ' : 'ส่งไม่สำเร็จ เช็ค token / chat id'); }
-      catch { toast('ติดต่อ Telegram ไม่ได้'); }
-    });
-    const seg = (id, key) => $(id).addEventListener('click', e => {
+        toast('ได้ chat id แล้ว กด "ทดสอบส่ง" ต่อได้เลย', 'ok');
+      } catch (e) { toast(`ติดต่อ Telegram ไม่ได้ (${e.message}) เน็ตนี้อาจบล็อก Telegram`, 'err'); }
+    }));
+    $('tgTest').addEventListener('click', () => busy($('tgTest'), 'กำลังส่ง…', async () => {
+      try { await telegram('ทดสอบจาก SMC Desk ✅'); toast('ส่ง Telegram สำเร็จ', 'ok'); }
+      catch (e) { toast(`ส่งไม่สำเร็จ: ${e.message}`, 'err'); }
+    }));
+    seg('symSeg', () => cfg.view, v => { cfg.view = v; save(); render(); });
+    seg('tfSeg', () => cfg.tf, v => { cfg.tf = v; save(); render(); });
+    const paintLayers = () => [...$('layers').children].forEach(x => { x.classList.toggle('on', !!cfg.layers[x.dataset.l]); x.setAttribute('aria-pressed', !!cfg.layers[x.dataset.l]); });
+    $('layers').addEventListener('click', e => {
       const b = e.target.closest('button'); if (!b) return;
-      cfg[key] = b.dataset.k; save();
-      [...$(id).children].forEach(x => x.classList.toggle('on', x === b));
-      render();
+      cfg.layers[b.dataset.l] = !cfg.layers[b.dataset.l]; save(); paintLayers(); render();
     });
-    seg('symSeg', 'view'); seg('tfSeg', 'tf');
-    [...$('symSeg').children].forEach(x => x.classList.toggle('on', x.dataset.k === cfg.view));
-    [...$('tfSeg').children].forEach(x => x.classList.toggle('on', x.dataset.k === cfg.tf));
+    paintLayers();
   }
+
+  // ---------- views ----------
+  function route() {
+    const set = location.hash === '#settings';
+    $('viewDash').hidden = set; $('viewSet').hidden = !set;
+    $('setLink').hidden = set;
+    if (set) $('newsDay').checked = newsToday();
+    else requestAnimationFrame(() => { render(); });
+    window.scrollTo(0, 0);
+  }
+  window.addEventListener('hashchange', route);
 
   // ---------- loop ----------
   async function tick() {
-    for (const k of Object.keys(SYMS)) {
-      try { await refresh(k); } catch (e) { console.warn(k, e); if (k === cfg.view) { $('status').textContent = 'ดึงราคาไม่ได้'; } }
-    }
+    await Promise.all(Object.keys(SYMS).map(async k => {
+      try { await refresh(k); S.err[k] = null; }
+      catch (e) {
+        console.warn(k, e);
+        if (S.err[k] !== e.message && S.ev[k]) toast(`${SYMS[k].short}: ${e.message}`, 'err');
+        S.err[k] = e.message;
+      }
+    }));
     render();
   }
   bindSettings();
+  route();
   tick();
   loadConf(); loadOptions();
   setInterval(tick, 15000);
