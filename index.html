@@ -37,7 +37,7 @@ a{color:#9dbcff;text-underline-offset:3px}
 .mk .p{font-weight:600;font-variant-numeric:tabular-nums;grid-row:2}
 .mk .badge{grid-row:1/3;grid-column:2}
 .seg{display:flex;background:rgba(255,255,255,.1);border-radius:10px;padding:3px}
-.seg button{border:0;background:none;color:inherit;font:inherit;font-weight:600;padding:8px 14px;border-radius:8px;min-height:42px;cursor:pointer;transition:background .2s var(--ease),color .2s}
+.seg button{white-space:nowrap;border:0;background:none;color:inherit;font:inherit;font-weight:600;padding:8px 14px;border-radius:8px;min-height:42px;cursor:pointer;transition:background .2s var(--ease),color .2s}
 .seg button.on{background:#fff;color:var(--blue)}
 .top .seg{color:#fff}
 .spacer{flex:1}
@@ -127,7 +127,7 @@ input:focus{outline:2px solid #4b63c4;outline-offset:0}
 .sw input:checked+.t::after{transform:translateX(20px)}
 .sw input:focus-visible+.t{outline:2px solid #fff;outline-offset:2px}
 .row{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
-.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;border:1px solid var(--line);border-radius:10px;padding:10px 16px;min-height:46px;font:inherit;font-weight:600;
+.btn{white-space:nowrap;display:inline-flex;align-items:center;justify-content:center;gap:8px;border:1px solid var(--line);border-radius:10px;padding:10px 16px;min-height:46px;font:inherit;font-weight:600;
   background:var(--panel2);color:#fff;cursor:pointer;text-decoration:none;transition:background .2s var(--ease)}
 .btn:hover{background:#1e2e63}
 .btn.p{background:var(--red);border-color:var(--red)}
@@ -138,6 +138,48 @@ input::-webkit-outer-spin-button,input::-webkit-inner-spin-button{-webkit-appear
 .calc{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 12px}
 .calc .field{margin-top:12px}
 #calcOut:empty{display:none}
+.btn.danger{background:transparent;border-color:#8a2347;color:#ffb3c6}
+.btn.danger:hover{background:#3a1022}
+.icon-btn.on{background:#fff;color:var(--blue)}
+.setup-head.wrap{flex-wrap:wrap}
+.filters{display:flex;flex-wrap:wrap;gap:8px}
+.seg.sm button{flex:none;min-height:36px;padding:5px 12px;font-size:14px}
+.seg.wrap{flex-wrap:wrap}
+.row.tight{margin-top:0}
+.jgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,160px),1fr));gap:0 12px}
+textarea{width:100%;font:inherit;font-size:16px;padding:10px 12px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink);resize:vertical;caret-color:var(--red)}
+textarea::placeholder{color:#7d89b3}
+.cks{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:2px 12px}
+.ck{display:flex;align-items:center;gap:10px;min-height:44px;cursor:pointer;font-size:15px}
+.ck input{position:absolute;opacity:0;width:1px;height:1px}
+.ck .box{flex:none;width:24px;height:24px;border-radius:7px;border:2px solid #3a4a8a;display:grid;place-items:center;color:#fff;transition:background .2s var(--ease),border-color .2s}
+.ck .box svg{width:15px;height:15px;transform:scale(0);transition:transform .25s var(--ease)}
+.ck input:checked+.box{background:var(--up);border-color:var(--up)}
+.ck input:checked+.box svg{transform:scale(1)}
+.ck input:focus-visible+.box{outline:2px solid #fff;outline-offset:2px}
+.ferr{margin:12px 0 0;padding:10px 12px;border-radius:10px;background:rgba(228,0,70,.15);border:1px solid rgba(228,0,70,.5);color:#ffc2d2;font-weight:600}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));gap:10px;margin-top:14px}
+.tile{background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:12px 14px}
+.tile small{display:block;color:var(--mute);font-size:14px}
+.tile b{display:block;font-size:26px;line-height:1.25;margin-top:2px}
+.tile span{display:block;font-size:13px;color:var(--mute);margin-top:2px}
+.tile.pos b,.pos{color:#5fe0ad}.tile.neg b,.neg{color:#ff7aa0}
+.insight{margin:12px 0 0;font-size:15px}
+#jCurve{height:200px}
+.jlist{list-style:none;margin:12px 0 0;padding:0;display:grid;gap:8px}
+.jt{display:grid;gap:4px;width:100%;text-align:left;font:inherit;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:12px 14px;cursor:pointer;transition:border-color .2s var(--ease),background .2s}
+.jt:hover{border-color:#3d4f94;background:#0e1838}
+.jt-top{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.jt-top .mute{color:var(--mute);font-size:14px}
+.jt-top .res{margin-left:auto;font-weight:700;font-size:14px;padding:2px 10px;border-radius:99px;background:#26346a}
+.jt-top .res.pos{background:rgba(20,176,122,.2)}.jt-top .res.neg{background:rgba(228,0,70,.2)}
+.jt-mid{font-size:14px;color:#c9d3ee;white-space:pre-wrap}
+.jt-bot{display:flex;align-items:center;gap:12px;flex-wrap:wrap;font-size:15px}
+.jt-note{font-size:14px;color:var(--mute)}
+.tag{font-size:13px;padding:2px 10px;border-radius:8px}
+.tag.full{background:rgba(20,176,122,.18);color:#7ee2b8}
+.tag.miss{background:rgba(245,196,0,.14);color:#ffd970}
+.badge.buy{background:var(--up)}.badge.sell{background:var(--red)}
 .btn[disabled]{opacity:.6;cursor:progress}
 .btn .spin{width:16px;height:16px;border-width:2px}
 .btn svg{width:18px;height:18px}
@@ -155,7 +197,7 @@ ol.steps li::marker{color:var(--mute);font-weight:700}
 .toast button{border:0;background:rgba(255,255,255,.15);color:#fff;border-radius:8px;width:30px;height:30px;cursor:pointer;font:inherit;flex:none}
 @keyframes tin{from{opacity:0;transform:translateY(12px)}}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
-@media(max-width:560px){.chart-bar{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}.chart-bar::-webkit-scrollbar{display:none}.chip{flex:none}.brand{font-size:18px}.top{gap:8px}.mk{order:3;width:100%}.mk button{flex:1}.plan{grid-template-columns:repeat(2,minmax(0,1fr))}#chartWrap{height:62vh;min-height:360px}}
+@media(max-width:560px){.set-head{flex-wrap:wrap}.set-head h1{order:3;width:100%;font-size:22px}.icon-btn span{display:none}.icon-btn{padding:8px 10px}.chart-bar{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}.chart-bar::-webkit-scrollbar{display:none}.chip{flex:none}.brand{font-size:18px}.top{gap:8px}.mk{order:3;width:100%}.mk button{flex:1}.plan{grid-template-columns:repeat(2,minmax(0,1fr))}#chartWrap{height:62vh;min-height:360px}}
 </style>
 </head>
 <body>
@@ -167,6 +209,10 @@ ol.steps li::marker{color:var(--mute);font-weight:700}
   </nav>
   <div class="seg" id="tfSeg" aria-label="Timeframe"><button data-k="15m">15m</button><button data-k="5m">5m</button></div>
   <span class="spacer"></span>
+  <a class="icon-btn" id="jrLink" href="#journal" aria-label="บันทึกการเทรด">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5V5a2 2 0 0 1 2-2h13v16H6.5A2.5 2.5 0 0 0 4 21.5 2.5 2.5 0 0 0 6.5 24"/><path d="M8 7h7M8 11h7"/></svg>
+    <span>บันทึก</span>
+  </a>
   <a class="icon-btn" id="setLink" href="#settings" aria-label="ตั้งค่า">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
     <span>ตั้งค่า</span>
@@ -210,6 +256,7 @@ ol.steps li::marker{color:var(--mute);font-weight:700}
       <div class="plan" id="plan"></div>
       <div class="lot" id="lot"></div>
       <p class="note" id="planOff"></p>
+      <div class="row"><button class="btn p" id="planLog">บันทึกไม้นี้ลงสมุด</button></div>
       <p class="note">ตั้ง SL ตั้งแต่ตอนกด buy/sell ทุกครั้ง ตัวเลขนี้เป็นแนวทาง ต้องดูกราฟยืนยันเองก่อนเข้า</p>
     </section>
 
@@ -221,6 +268,7 @@ ol.steps li::marker{color:var(--mute);font-weight:700}
       </div>
       <div class="plan" id="calcOut"></div>
       <div class="lot" id="calcLot"></div>
+      <div class="row"><button class="btn" id="calcLog">บันทึกไม้นี้ลงสมุด</button></div>
     </section>
 
     <section class="card">
@@ -307,10 +355,77 @@ ol.steps li::marker{color:var(--mute);font-weight:700}
   </div>
 </main>
 
+<!-- ===== journal ===== -->
+<main id="viewJournal" hidden>
+  <div class="set-head">
+    <a class="btn" href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>กลับไปกราฟ</a>
+    <h1>บันทึกการเทรด</h1>
+    <span class="spacer"></span>
+    <button class="btn p" id="jAdd"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>เพิ่มไม้</button>
+  </div>
+
+  <section class="card jform" id="jFormCard" hidden>
+    <h2 id="jFormTitle">บันทึกไม้ใหม่</h2>
+    <div class="jgrid">
+      <div class="field"><span class="lab">ตลาด</span><div class="seg" id="jSym"><button data-k="XAU">ทอง</button><button data-k="BTC">BTC</button></div></div>
+      <div class="field"><span class="lab">ฝั่ง</span><div class="seg" id="jSide"><button data-k="BUY">BUY</button><button data-k="SELL">SELL</button></div></div>
+      <div class="field"><label for="jEntry">Entry</label><input id="jEntry" type="number" inputmode="decimal" step="any"></div>
+      <div class="field"><label for="jSl">SL</label><input id="jSl" type="number" inputmode="decimal" step="any"></div>
+      <div class="field"><label for="jTp">TP</label><input id="jTp" type="number" inputmode="decimal" step="any"></div>
+      <div class="field"><label for="jLot">Lot</label><input id="jLot" type="number" inputmode="decimal" step="0.01" min="0"></div>
+    </div>
+    <div class="field"><span class="lab">ไม้นี้ทำตามข้อไหนบ้าง</span><div class="cks" id="jChecks"></div><span class="hint">ระบบติ๊กให้ตาม checklist ตอนกดบันทึก แก้ให้ตรงกับที่ทำจริง</span></div>
+    <div class="field"><label for="jNote">เหตุผลหรืออารมณ์ตอนเข้า</label><textarea id="jNote" rows="2" placeholder="เช่น เห็น sweep ชัด แต่รีบเข้าก่อนแตะ OB"></textarea></div>
+    <div class="field"><span class="lab">ผล</span>
+      <div class="seg wrap" id="jRes"><button data-k="open">เปิดอยู่</button><button data-k="tp">TP</button><button data-k="sl">SL</button><button data-k="be">เสมอตัว</button><button data-k="manual">ปิดเอง</button></div>
+    </div>
+    <div class="jgrid">
+      <div class="field" id="jExitWrap" hidden><label for="jExit">ราคาที่ปิด</label><input id="jExit" type="number" inputmode="decimal" step="any"></div>
+      <div class="field" id="jPnlWrap" hidden><label for="jPnl">กำไร/ขาดทุน</label><input id="jPnl" type="number" inputmode="decimal" step="any"><span class="hint" id="jPnlHint"></span></div>
+    </div>
+    <p class="ferr" id="jErr" role="alert" hidden></p>
+    <div class="row">
+      <button class="btn p" id="jSave">บันทึก</button>
+      <button class="btn" id="jCancel">ยกเลิก</button>
+      <span class="spacer"></span>
+      <button class="btn danger" id="jDel" hidden>ลบไม้นี้</button>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="setup-head wrap">
+      <h2>สถิติ</h2>
+      <div class="filters">
+        <div class="seg sm" id="jRange"><button data-k="7">7 วัน</button><button data-k="30">30 วัน</button><button data-k="all">ทั้งหมด</button></div>
+        <div class="seg sm" id="jSymF"><button data-k="all">ทุกตลาด</button><button data-k="XAU">ทอง</button><button data-k="BTC">BTC</button></div>
+      </div>
+    </div>
+    <div class="tiles" id="jStats"></div>
+    <p class="insight" id="jInsight"></p>
+    <div id="jCurveWrap" hidden><h3>R สะสม</h3><div id="jCurve"></div></div>
+  </section>
+
+  <section class="card">
+    <div class="setup-head wrap">
+      <h2>รายการไม้</h2>
+      <div class="row tight">
+        <button class="btn sm" id="jCsv">ส่งออก CSV</button>
+        <button class="btn sm" id="jBackup">สำรองข้อมูล</button>
+        <button class="btn sm" id="jRestore">กู้คืน</button>
+        <input type="file" id="jFile" accept=".json,application/json" hidden>
+      </div>
+    </div>
+    <p class="note" id="jEmpty">ยังไม่มีไม้ที่บันทึก กด "บันทึกไม้นี้ลงสมุด" จากการ์ดแผน หรือกด "เพิ่มไม้" ด้านบน</p>
+    <ul class="jlist" id="jList"></ul>
+    <p class="note">ข้อมูลเก็บในเบราว์เซอร์เครื่องนี้เท่านั้น กด "สำรองข้อมูล" เป็นระยะ เผื่อล้างเบราว์เซอร์หรือเปลี่ยนเครื่อง</p>
+  </section>
+</main>
+
 <div id="toasts" aria-live="polite"></div>
 
 <script src="https://cdn.jsdelivr.net/npm/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js"></script>
 <script src="smc.js"></script>
 <script src="app.js"></script>
+<script src="journal.js"></script>
 </body>
 </html>

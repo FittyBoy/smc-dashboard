@@ -21,9 +21,10 @@
   const alerted = store.get('smc.alerted', {});
   // broker price = Binance price + offset (set in settings); the chart itself stays on Binance prices
   const adj = (k, p) => (p == null ? null : p + (+cfg.off[k] || 0));
+  const lotNum = (k, dist) => (dist > 0 ? Math.floor((+cfg.risk || 0) / (dist * SYMS[k].perLot()) * 100) / 100 : 0);
   function lotFor(k, dist) {
     const unit = cfg.acct === 'cent' ? 'USC' : 'USD';
-    const lot = dist > 0 ? Math.floor((+cfg.risk || 0) / (dist * SYMS[k].perLot()) * 100) / 100 : 0;
+    const lot = lotNum(k, dist);
     return lot >= 0.01
       ? `เสี่ยง ${esc(cfg.risk)} ${unit} เปิดได้ไม่เกิน <b>${lot.toFixed(2)} lot</b>`
       : `เงินเสี่ยง ${esc(cfg.risk)} ${unit} ไม่พอสำหรับ 0.01 lot ที่ SL นี้ <b>ข้ามไม้นี้</b>`;
@@ -33,13 +34,14 @@
   const S = { data: { XAU: {}, BTC: {} }, ev: {}, err: {}, conf: {}, lastSetLen: 0, firstT: 0, lastView: '' };
 
   // ---------- toasts (ok / info auto-hide, err stays until closed) ----------
-  function toast(msg, type = 'info', sticky = type === 'err') {
+  function toast(msg, type = 'info', sticky = type === 'err', action = null) {
     const el = document.createElement('div');
     el.className = `toast ${type}`;
-    el.innerHTML = `<p></p><button aria-label="ปิด"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button>`;
+    el.innerHTML = `<p></p>${action ? '<button class="act"></button>' : ''}<button aria-label="ปิด"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button>`;
     el.querySelector('p').textContent = msg;
     const close = () => el.remove();
-    el.querySelector('button').onclick = close;
+    el.querySelector('button[aria-label]').onclick = close;
+    if (action) { const a = el.querySelector('.act'); a.textContent = action.label; a.onclick = () => { action.fn(); close(); }; }
     $('toasts').appendChild(el);
     while ($('toasts').children.length > 3) $('toasts').firstChild.remove();
     if (!sticky) setTimeout(close, type === 'alert' ? 12000 : 4000);
@@ -401,8 +403,12 @@
     $('ckTitle').textContent = `Setup ${SYMS[k].name}`;
     $('next').textContent = nextStep(k, E);
     const warn = E.dir !== 0 && E.h1 !== 0 && E.h1 !== E.dir;
-    $('warn').hidden = !warn;
-    if (warn) $('warn').textContent = `1H เป็น${E.h1 === 1 ? 'ขาขึ้น' : 'ขาลง'} สวนกับ 15m ระวัง ไม้นี้เสี่ยงกว่าปกติ`;
+    const lost = window.SMCJournal ? window.SMCJournal.lossesToday() : 0;
+    const warns = [];
+    if (lost >= 2) warns.push(`วันนี้แพ้แล้ว ${lost} ไม้ ตามกฎให้เลิกเทรดวันนี้`);
+    if (warn) warns.push(`1H เป็น${E.h1 === 1 ? 'ขาขึ้น' : 'ขาลง'} สวนกับ 15m ระวัง ไม้นี้เสี่ยงกว่าปกติ`);
+    $('warn').hidden = !warns.length;
+    $('warn').textContent = warns.join(' และ ');
     const entries = Object.entries(E.items), n = entries.filter(([, v]) => v.ok).length;
     $('progBar').style.width = `${n / 7 * 100}%`;
     $('progTxt').textContent = `${n}/7`;
@@ -605,6 +611,17 @@
     }));
     seg('symSeg', () => cfg.view, v => { if (v !== cfg.view) { $('cEntry').value = ''; $('cSl').value = ''; } cfg.view = v; save(); render(); });
     ['cEntry', 'cSl'].forEach(id => $(id).addEventListener('input', calc));
+    const snapshot = k => { const E = S.ev[k]; return E ? Object.fromEntries(Object.entries(E.items).map(([c, v]) => [c, !!v.ok])) : {}; };
+    $('planLog').addEventListener('click', () => {
+      const k = cfg.view, P = S.ev[k]?.plan; if (!P || !window.SMCJournal) return;
+      window.SMCJournal.newFrom({ sym: k, side: P.dir === 1 ? 'BUY' : 'SELL', entry: adj(k, P.entry), sl: adj(k, P.sl), tp: adj(k, P.tp), lot: lotNum(k, P.risk), checks: snapshot(k) });
+    });
+    $('calcLog').addEventListener('click', () => {
+      const k = cfg.view, e = parseFloat($('cEntry').value), sl = parseFloat($('cSl').value);
+      if (!window.SMCJournal) return;
+      const ok = e > 0 && sl > 0 && e !== sl, buy = sl < e;
+      window.SMCJournal.newFrom({ sym: k, side: ok ? (buy ? 'BUY' : 'SELL') : 'BUY', entry: ok ? e : null, sl: ok ? sl : null, tp: ok ? (buy ? e + 2 * (e - sl) : e - 2 * (sl - e)) : null, lot: ok ? lotNum(k, Math.abs(e - sl)) : null, checks: snapshot(k) });
+    });
     $('calcFill').addEventListener('click', () => {
       const P = S.ev[cfg.view]?.plan; if (!P) return;
       $('cEntry').value = adj(cfg.view, P.entry).toFixed(2); $('cSl').value = adj(cfg.view, P.sl).toFixed(2); calc();
@@ -632,14 +649,14 @@
 
   // ---------- views ----------
   function route() {
-    const set = location.hash === '#settings';
-    $('viewDash').hidden = set; $('viewSet').hidden = !set;
-    $('setLink').hidden = set;
+    const set = location.hash === '#settings', jr = location.hash === '#journal';
+    $('viewDash').hidden = set || jr; $('viewSet').hidden = !set; $('viewJournal').hidden = !jr;
+    $('setLink').classList.toggle('on', set); $('jrLink').classList.toggle('on', jr);
     if (set) {
       $('newsDay').checked = newsToday();
       for (const k of Object.keys(SYMS)) $('offHint' + k).textContent = `Binance ตอนนี้ ${S.ev[k] ? fmt(S.ev[k].price) : '-'}`;
     }
-    else requestAnimationFrame(() => { render(); });
+    else if (!jr) requestAnimationFrame(() => { render(); });
     window.scrollTo(0, 0);
   }
   window.addEventListener('hashchange', route);
@@ -656,6 +673,7 @@
     }));
     render();
   }
+  window.SMCDesk = { $, esc, fmt, toast, SYMS, NAMES, cfg, adj, lotNum, renderPanel };
   bindSettings();
   route();
   tick();
