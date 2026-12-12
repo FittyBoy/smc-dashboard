@@ -180,7 +180,38 @@ textarea::placeholder{color:#7d89b3}
 .tag.full{background:rgba(20,176,122,.18);color:#7ee2b8}
 .tag.miss{background:rgba(245,196,0,.14);color:#ffd970}
 .badge.buy{background:var(--up)}.badge.sell{background:var(--red)}
-.btn[disabled]{opacity:.6;cursor:progress}
+.lab-bar{display:flex;flex-wrap:wrap;gap:10px;margin-bottom:14px}
+.lab-bar .seg{background:var(--panel);border:1px solid var(--line)}
+.lab-bar .seg button.on{background:var(--blue-h);color:#fff}
+#labBt .card+.card,#btOut{margin-top:14px}
+.bt-prog{margin-top:14px}
+.tbl{overflow-x:auto;margin-top:14px}
+table{width:100%;border-collapse:collapse;font-size:15px;font-variant-numeric:tabular-nums}
+th,td{padding:9px 10px;text-align:right;border-bottom:1px solid var(--line);white-space:nowrap}
+th:first-child,td:first-child,tbody th{text-align:left}
+thead th{color:var(--mute);font-weight:600;font-size:14px}
+tbody th{font-weight:600}
+#btCurve{height:200px}
+li.bt{display:grid;gap:4px;background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:12px 14px}
+li.bt .btn{margin-left:auto}
+.rp-bar{align-items:center}
+#rpWrap{position:relative;height:min(60vh,560px);min-height:360px}
+#rpChart{position:absolute;inset:0}
+.rp-pos{display:flex;align-items:center;gap:12px;padding:10px 14px;border-top:1px solid var(--line);font-size:14px;color:var(--mute)}
+.rp-pos label{white-space:nowrap}
+input[type=range]{flex:1;-webkit-appearance:none;appearance:none;height:28px;background:transparent;cursor:pointer}
+input[type=range]::-webkit-slider-runnable-track{height:6px;border-radius:99px;background:#26346a}
+input[type=range]::-moz-range-track{height:6px;border-radius:99px;background:#26346a}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;height:22px;margin-top:-8px;border-radius:50%;background:#fff;border:3px solid var(--blue-h)}
+input[type=range]::-moz-range-thumb{width:16px;height:16px;border-radius:50%;background:#fff;border:3px solid var(--blue-h)}
+.btn.buyb{background:var(--up);border-color:var(--up)}.btn.sellb{background:var(--red);border-color:var(--red)}
+.btn.buyb:hover{background:#109466}.btn.sellb:hover{background:#c8003d}
+.pplist{list-style:none;margin:10px 0 0;padding:0;display:grid;gap:6px}
+li.pp{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:14px;padding:8px 10px;border-radius:10px;background:var(--bg)}
+li.pp b{margin-left:auto}
+li.pp .mute{color:var(--mute)}
+#ppStats:empty{display:none}
+.btn[disabled]{opacity:.55;cursor:not-allowed}
 .btn .spin{width:16px;height:16px;border-width:2px}
 .btn svg{width:18px;height:18px}
 ol.steps{margin:10px 0 0;padding-left:22px;font-size:15px;line-height:1.7}
@@ -197,7 +228,7 @@ ol.steps li::marker{color:var(--mute);font-weight:700}
 .toast button{border:0;background:rgba(255,255,255,.15);color:#fff;border-radius:8px;width:30px;height:30px;cursor:pointer;font:inherit;flex:none}
 @keyframes tin{from{opacity:0;transform:translateY(12px)}}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
-@media(max-width:560px){.set-head{flex-wrap:wrap}.set-head h1{order:3;width:100%;font-size:22px}.icon-btn span{display:none}.icon-btn{padding:8px 10px}.chart-bar{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}.chart-bar::-webkit-scrollbar{display:none}.chip{flex:none}.brand{font-size:18px}.top{gap:8px}.mk{order:3;width:100%}.mk button{flex:1}.plan{grid-template-columns:repeat(2,minmax(0,1fr))}#chartWrap{height:62vh;min-height:360px}}
+@media(max-width:560px){.brand{font-size:16px!important;margin-right:0}.icon-btn{padding:6px 8px!important;min-height:42px}.top .seg button{padding:8px 11px}.chart-bar.rp-bar{flex-wrap:wrap;overflow:visible}.rp-bar .btn,.rp-bar .seg{flex:none}.set-head{flex-wrap:wrap}.set-head h1{order:3;width:100%;font-size:22px}.icon-btn span{display:none}.icon-btn{padding:8px 10px}.chart-bar{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}.chart-bar::-webkit-scrollbar{display:none}.chip{flex:none}.brand{font-size:18px}.top{gap:8px}.mk{order:3;width:100%}.mk button{flex:1}.plan{grid-template-columns:repeat(2,minmax(0,1fr))}#chartWrap{height:62vh;min-height:360px}}
 </style>
 </head>
 <body>
@@ -209,6 +240,10 @@ ol.steps li::marker{color:var(--mute);font-weight:700}
   </nav>
   <div class="seg" id="tfSeg" aria-label="Timeframe"><button data-k="15m">15m</button><button data-k="5m">5m</button></div>
   <span class="spacer"></span>
+  <a class="icon-btn" id="labLink" href="#lab" aria-label="ฝึกและย้อนดูผล">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="M7 15l4-4 3 3 5-6"/></svg>
+    <span>ฝึก</span>
+  </a>
   <a class="icon-btn" id="jrLink" href="#journal" aria-label="บันทึกการเทรด">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5V5a2 2 0 0 1 2-2h13v16H6.5A2.5 2.5 0 0 0 4 21.5 2.5 2.5 0 0 0 6.5 24"/><path d="M8 7h7M8 11h7"/></svg>
     <span>บันทึก</span>
@@ -421,11 +456,97 @@ ol.steps li::marker{color:var(--mute);font-weight:700}
   </section>
 </main>
 
+<!-- ===== lab ===== -->
+<main id="viewLab" hidden>
+  <div class="set-head">
+    <a class="btn" href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>กลับไปกราฟ</a>
+    <h1>ฝึกและย้อนดูผล</h1>
+  </div>
+  <div class="lab-bar">
+    <div class="seg" id="labTab"><button data-k="bt">ย้อนดูผล</button><button data-k="rp">ฝึกทีละแท่ง</button></div>
+    <div class="seg" id="labSym"><button data-k="XAU">ทอง</button><button data-k="BTC">BTC</button></div>
+  </div>
+
+  <div id="labBt">
+    <section class="card">
+      <h2>ระบบทำได้แค่ไหนย้อนหลัง</h2>
+      <p class="note">ไล่ราคา 5m ย้อนหลังทีละแท่ง ใช้ checklist 7 ข้อแบบเดียวกับหน้ากราฟ ทุกครั้งที่ครบ 7 ข้อ จะสมมติว่าเข้าที่ขอบ OB แล้วดูว่าราคาไปถึง TP หรือ SL ก่อน</p>
+      <div class="row">
+        <div class="seg" id="btDays"><button data-k="3">3 วัน</button><button data-k="7">7 วัน</button><button data-k="14">14 วัน</button></div>
+        <button class="btn p" id="btRun">เริ่มไล่ราคา</button>
+      </div>
+      <div class="prog bt-prog" id="btProg" hidden><div class="bar"><i id="btBar"></i></div></div>
+      <p class="note" id="btProgTxt"></p>
+    </section>
+    <div id="btOut" hidden>
+      <section class="card">
+        <h2 id="btTitle">ผล</h2>
+        <div class="tiles" id="btTiles"></div>
+        <p class="insight" id="btInsight"></p>
+        <div class="tbl"><table id="btTable"></table></div>
+        <div id="btCurveWrap" hidden><h3>R สะสม</h3><div id="btCurve"></div></div>
+        <p class="note">สมมติฐาน: เข้าได้ที่ขอบ OB พอดี ถ้า SL กับ TP โดนในแท่งเดียวกันนับเป็น SL ยังไม่หัก spread และค่าคอม ไม่รู้วันข่าวแดง ทองข้ามช่วงตลาดปิด ผลย้อนหลังไม่ได้รับประกันอนาคต</p>
+      </section>
+      <section class="card">
+        <h2>ทุก setup ที่เจอ</h2>
+        <ul class="jlist" id="btList"></ul>
+      </section>
+    </div>
+  </div>
+
+  <div id="labRp" hidden>
+    <div class="dash">
+      <section class="card chart-card">
+        <div class="chart-bar rp-bar">
+          <div class="seg sm" id="rpTf"><button data-k="15m">15m</button><button data-k="5m">5m</button></div>
+          <button class="btn sm" id="rpBack" aria-label="ย้อน 1 แท่ง"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>ย้อน</button>
+          <button class="btn sm p" id="rpNext"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg>แท่งถัดไป</button>
+          <button class="btn sm" id="rpNext12">+1 ชม.</button>
+          <button class="btn sm" id="rpPlay"></button>
+          <button class="btn sm" id="rpRand">สุ่มจุดใหม่</button>
+        </div>
+        <div id="rpWrap">
+          <div id="rpChart"></div>
+          <div class="loading" id="rpLoad"><span class="spin"></span><span id="rpMsg">กำลังโหลด…</span></div>
+        </div>
+        <div class="rp-pos"><label for="rpPos">ตำแหน่งเวลา</label><input type="range" id="rpPos" min="0" max="1" step="1"></div>
+        <p class="legend">กราฟแสดงถึงแค่แท่งปัจจุบันเท่านั้น ไม่เห็นอนาคต กดลูกศรขวาบนคีย์บอร์ดเพื่อไปแท่งถัดไปได้ เล่นอัตโนมัติจะหยุดเองเมื่อ setup ครบ</p>
+      </section>
+      <aside>
+        <section class="card">
+          <div class="setup-head"><h2 id="rpTime">-</h2><span class="badge" id="rpStatus">-</span></div>
+          <p class="note" style="margin-top:4px">ราคา <b class="num" id="rpPrice">-</b> <span id="rpKz"></span></p>
+          <div class="prog" style="margin-top:12px"><div class="bar"><i id="rpProgBar"></i></div><span id="rpProgTxt" class="num">0/7</span></div>
+          <ol class="check" id="rpCheck"></ol>
+        </section>
+        <section class="card">
+          <h2>ไม้ฝึก</h2>
+          <p class="note" id="rpTradeInfo"></p>
+          <div class="row"><button class="btn p" id="rpPlanBtn">เข้าตามแผนของระบบ</button><button class="btn danger" id="rpCancel" hidden>ยกเลิกไม้ฝึก</button></div>
+          <div class="calc">
+            <div class="field"><label for="rpDist">ระยะ SL ($)</label><input id="rpDist" type="number" inputmode="decimal" step="any" min="0"></div>
+            <div class="field"><label for="rpRR">RR</label><input id="rpRR" type="number" inputmode="decimal" step="0.5" min="0.5"></div>
+          </div>
+          <div class="row"><button class="btn buyb" id="rpBuy">BUY ที่ราคานี้</button><button class="btn sellb" id="rpSell">SELL ที่ราคานี้</button></div>
+        </section>
+        <section class="card">
+          <div class="setup-head"><h2>ประวัติไม้ฝึก</h2><button class="btn sm danger" id="ppClear" hidden>ล้าง</button></div>
+          <div class="tiles" id="ppStats"></div>
+          <p class="note" id="ppEmpty">ยังไม่มีไม้ฝึก ลองเข้าตามแผนหรือเข้าเอง แล้วกดแท่งถัดไปจนกว่าจะถึง TP หรือ SL</p>
+          <ul class="pplist" id="ppList"></ul>
+        </section>
+      </aside>
+    </div>
+  </div>
+</main>
+
 <div id="toasts" aria-live="polite"></div>
 
 <script src="https://cdn.jsdelivr.net/npm/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js"></script>
 <script src="smc.js"></script>
+<script src="overlay.js"></script>
 <script src="app.js"></script>
 <script src="journal.js"></script>
+<script src="lab.js"></script>
 </body>
 </html>
