@@ -140,6 +140,8 @@
   function attachOverlay(chart, series) {
     let scene = { boxes: [], lines: [], marks: [], bands: [] };
     const X = i => chart.timeScale().logicalToCoordinate(i), Y = p => series.priceToCoordinate(p);
+    // a news time can fall between candles or after the last one: interpolate between whole bars
+    const newsX = i => { const a = X(Math.floor(i)), b = X(Math.floor(i) + 1); return a == null ? null : b == null ? a : a + (b - a) * (i - Math.floor(i)); };
     function drawBoxes(ctx, pw, ph) {
       for (const s of scene.bands) {
         const a = X(s.i0), z = X(s.i1); // logical -> pixel only accepts whole bars, so pad half a bar by hand
@@ -147,6 +149,12 @@
         const half = s.i1 > s.i0 ? (z - a) / (s.i1 - s.i0) / 2 : 3;
         ctx.fillStyle = s.name === 'New York' ? 'rgba(110,140,255,.15)' : 'rgba(255,255,255,.07)';
         ctx.fillRect(a - half, 0, z - a + 2 * half, ph);
+      }
+      // news (scene.news, optional): a dashed vertical line at the release time, red = high impact, orange = medium
+      for (const n of scene.news || []) {
+        const x = newsX(n.i); if (x == null || x < 0 || x > pw) continue;
+        ctx.strokeStyle = n.red ? 'rgba(255,79,127,.85)' : 'rgba(255,170,60,.6)'; ctx.lineWidth = n.red ? 1.5 : 1; ctx.setLineDash([5, 4]);
+        ctx.beginPath(); ctx.moveTo(Math.round(x) + 0.5, 22); ctx.lineTo(Math.round(x) + 0.5, ph); ctx.stroke(); ctx.setLineDash([]);
       }
       for (const b of scene.boxes) {
         const x0 = X(b.i0), y0 = Y(b.top), y1 = Y(b.bot);
@@ -183,6 +191,10 @@
       for (const s of scene.bands) {
         const x0 = X(s.i0), x1 = X(s.i1);
         if (x0 != null && x1 != null && x1 - x0 > 30) labels.push({ text: s.name, x: (x0 + x1) / 2, y: 12, align: 'center', col: '#9fb2ee', pri: 7 });
+      }
+      for (const n of scene.news || []) {
+        const x = newsX(n.i);
+        if (x != null && x >= 0 && x <= pw) labels.push({ text: n.text, x, y: 30, align: 'center', col: n.red ? '#ff8fae' : '#ffc27a', pri: n.red ? 1 : 6, bold: n.red });
       }
       for (const m of scene.marks) {
         const x = X(m.i), y = Y(m.p);

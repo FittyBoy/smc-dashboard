@@ -230,6 +230,16 @@ input[type=range]::-moz-range-thumb{width:16px;height:16px;border-radius:50%;bac
 .btn.buyb{background:var(--up);border-color:var(--up)}.btn.sellb{background:var(--red);border-color:var(--red)}
 .btn.buyb:hover{background:#109466}.btn.sellb:hover{background:#c8003d}
 .pplist{list-style:none;margin:10px 0 0;padding:0;display:grid;gap:6px}
+.nlist{list-style:none;margin:8px 0 0;padding:0;display:grid;gap:6px}
+.nlist li.nw{display:grid;grid-template-columns:10px 92px minmax(0,1fr) auto;gap:8px;align-items:center;font-size:14px;padding:7px 8px;border-radius:8px;background:var(--bg)}
+.nlist li.nw i{width:10px;height:10px;border-radius:50%;background:#ffaa3c}
+.nlist li.nw.red i{background:#ff4f7f;box-shadow:0 0 0 3px rgba(255,79,127,.2)}
+.nlist li.nw.live{outline:2px solid #ff4f7f}
+.nlist .when{color:var(--mute);font-size:13px}
+.nlist .what,.nlist .fc{display:flex;flex-direction:column;min-width:0}
+.nlist .what small,.nlist .fc small{color:var(--mute);font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.nlist .fc{text-align:right;font-size:13px}
+.nlist .nw-empty{color:var(--mute);font-size:14px;padding:6px 2px}
 li.pp{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:14px;padding:8px 10px;border-radius:10px;background:var(--bg)}
 li.pp b{margin-left:auto}
 li.pp .mute{color:var(--mute)}
@@ -291,6 +301,7 @@ ol.steps li::marker{color:var(--mute);font-weight:700}
       <button class="chip" data-l="lvl"><i style="color:#b9a6ff"></i>PDH/PDL, Asia</button>
       <button class="chip" data-l="kz"><i style="color:#6e8cff"></i>Killzone</button>
       <button class="chip" data-l="sweep"><i style="color:#f5c400"></i>Sweep</button>
+      <button class="chip" data-l="news"><i style="color:#ff4f7f"></i>ข่าว</button>
     </div>
     <div id="chartWrap">
       <div id="chart"></div>
@@ -308,6 +319,13 @@ ol.steps li::marker{color:var(--mute);font-weight:700}
       <ol class="check" id="check"><li class="sk"></li><li class="sk"></li><li class="sk"></li><li class="sk"></li><li class="sk"></li><li class="sk"></li><li class="sk"></li></ol>
       <h3>เงื่อนไขเสริม</h3>
       <ul class="check" id="info"><li class="sk"></li><li class="sk"></li></ul>
+    </section>
+
+    <section class="card" id="newsCard">
+      <div class="setup-head"><h2>ข่าว USD</h2><span class="badge" id="newsBadge">โหลด</span></div>
+      <p class="next" id="newsNext">กำลังโหลดปฏิทินข่าว…</p>
+      <ul class="nlist" id="newsList"><li class="sk"></li><li class="sk"></li></ul>
+      <p class="note" id="newsNote" hidden></p>
     </section>
 
     <section class="card" id="planCard" hidden>
@@ -375,7 +393,12 @@ ol.steps li::marker{color:var(--mute);font-weight:700}
 
     <section class="card">
       <h2>การแจ้งเตือน</h2>
-      <label class="sw"><span>วันนี้มีข่าวแดง<small>หยุดแจ้งเตือนทั้งวัน <a href="https://www.forexfactory.com/calendar" target="_blank" rel="noopener">เช็คปฏิทินข่าว</a></small></span><input type="checkbox" id="newsDay"><i class="t"></i></label>
+      <div class="field">
+        <span class="lab">ข่าวแดง USD (ดึงจากปฏิทินอัตโนมัติ)</span>
+        <div class="seg" id="newsMode"><button data-k="window">งด 30 นาทีก่อน-หลังข่าว</button><button data-k="day">งดทั้งวัน</button></div>
+        <span class="hint">ช่วงที่งด สถานะขึ้นว่าพักเทรด และไม่แจ้งเตือน ดอกเบี้ยเฟดงดต่อ 60 นาทีหลังข่าว</span>
+      </div>
+      <label class="sw"><span>วันนี้พักเทรดทั้งวัน (ตั้งเอง)<small>ใช้เมื่อมีข่าวที่ปฏิทินไม่รู้ หรืออยากพักเอง <a href="https://www.forexfactory.com/calendar" target="_blank" rel="noopener">เช็คปฏิทินข่าว</a></small></span><input type="checkbox" id="newsDay"><i class="t"></i></label>
       <label class="sw"><span>เสียงแจ้งเตือน<small>เล่นเสียงบนเครื่องนี้ตอน setup ครบ</small></span><input type="checkbox" id="sound"><i class="t"></i></label>
       <label class="sw"><span>แจ้งตอน setup กำลังก่อตัว<small>มี sweep + CHoCH + OB แล้ว แต่ราคายังไม่แตะ OB</small></span><input type="checkbox" id="alertForming"><i class="t"></i></label>
       <div class="row">
@@ -605,6 +628,7 @@ ol.steps li::marker{color:var(--mute);font-weight:700}
 <script src="https://cdn.jsdelivr.net/npm/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js"></script>
 <script src="smc.js"></script>
 <script src="overlay.js"></script>
+<script src="news.js"></script>
 <script src="app.js"></script>
 <script src="journal.js"></script>
 <script src="labels.js"></script>

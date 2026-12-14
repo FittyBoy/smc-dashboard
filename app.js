@@ -6,7 +6,7 @@
     XAU: { sym: 'XAUUSDT', name: 'ทอง XAUUSD', short: 'ทอง', minBuf: 0.5, gold: true, perLot: () => 100 },
     BTC: { sym: 'BTCUSDT', name: 'BTCUSD', short: 'BTC', minBuf: 15, gold: false, perLot: () => +cfg.btcCs || 1 },
   };
-  const LAYERS = ['htf', 'struct', 'ob', 'fvg', 'eq', 'pd', 'lvl', 'kz', 'sweep'];
+  const LAYERS = ['htf', 'struct', 'ob', 'fvg', 'eq', 'pd', 'lvl', 'kz', 'sweep', 'news'];
   const $ = id => document.getElementById(id);
   const esc = s => String(s).replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
   const fmt = x => (x == null || isNaN(x) ? '-' : SMC.fmt(x));
@@ -16,7 +16,7 @@
     get(k, d) { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } },
     set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { } },
   };
-  const cfg = Object.assign({ risk: 100, acct: 'cent', btcCs: 1, sound: true, alertForming: false, newsDay: '', tgToken: '', tgChat: '', view: 'XAU', tf: '5m', layers: {}, off: {} }, store.get('smc.cfg', {}));
+  const cfg = Object.assign({ risk: 100, acct: 'cent', btcCs: 1, sound: true, alertForming: false, newsDay: '', newsMode: 'window', tgToken: '', tgChat: '', view: 'XAU', tf: '5m', layers: {}, off: {} }, store.get('smc.cfg', {}));
   LAYERS.forEach(l => { if (cfg.layers[l] === undefined) cfg.layers[l] = true; });
   const alerted = store.get('smc.alerted', {});
   // broker price = Binance price + offset (set in settings); the chart itself stays on Binance prices
@@ -104,7 +104,19 @@
   }
   const weekend = () => { const d = thaiNow().getUTCDay(); return d === 0 || d === 6; };
   const todayTH = () => thaiNow().toISOString().slice(0, 10);
-  const newsToday = () => cfg.newsDay === todayTH();
+  const manualNews = () => cfg.newsDay === todayTH();
+  // why trading is paused for news right now ('' = not paused): the manual "news day" switch, or the calendar
+  // (newsMode 'window' = 30 min around a red USD event, 'day' = the whole forex day of one)
+  function newsPause() {
+    if (manualNews()) return { badge: 'วันข่าวแดง', text: 'วันนี้ตั้งเป็นวันข่าวแดงไว้ พักเทรดทั้งวัน' };
+    const N = window.SMCNews; if (!N) return null;
+    if (cfg.newsMode === 'day') {
+      const e = N.today()[0];
+      return e ? { badge: 'วันข่าวแดง', text: `วันนี้มีข่าวแดง ${N.label(e)} ${N.hm(e.t)} พักเทรดทั้งวัน (ตั้งค่าไว้)` } : null;
+    }
+    const e = N.block();
+    return e ? { badge: 'ใกล้ข่าวแดง', text: `ใกล้ข่าว ${N.label(e)} ${N.hm(e.t)} งดเข้าไม้ใหม่ช่วง ${N.windowText(e)}` } : null;
+  }
 
   // ---------- chart ----------
   const chart = LightweightCharts.createChart($('chart'), SMCDraw.chartOptions());
@@ -157,7 +169,9 @@
       planKey = pk;
     }
     $('layers').querySelector('[data-l=htf]').hidden = tf !== '5m';
-    overlay.set(SMCDraw.sceneFor({ A, E, bars, hbars: S.data[k]['15m'], tf, L: cfg.layers }));
+    const scene = SMCDraw.sceneFor({ A, E, bars, hbars: S.data[k]['15m'], tf, L: cfg.layers });
+    if (cfg.layers.news && window.SMCNews) scene.news = window.SMCNews.marks(bars, tf);
+    overlay.set(scene);
     renderPanel();
   }
 
@@ -168,7 +182,7 @@
     const E = S.ev[k];
     if (!E) return S.err[k] ? { cls: 'blocked', text: 'ดึงราคาไม่ได้' } : { cls: '', text: 'โหลด' };
     if (SYMS[k].gold && goldClosed()) return { cls: 'blocked', text: 'ตลาดปิด' };
-    if (newsToday()) return { cls: 'blocked', text: 'วันข่าวแดง' };
+    const np = newsPause(); if (np) return { cls: 'blocked', text: np.badge };
     if (E.ready) return { cls: 'ready', text: 'Setup ครบ' };
     if (E.forming) return { cls: 'forming', text: 'รอแตะ OB' };
     const n = Object.values(E.items).filter(v => v.ok).length;
@@ -177,7 +191,7 @@
   function nextStep(k, E) {
     const it = E.items, buy = E.dir === 1;
     if (SYMS[k].gold && goldClosed()) return 'ตลาดทองปิด (เสาร์-อาทิตย์) เปิดอีกครั้งเช้าวันจันทร์';
-    if (newsToday()) return 'วันนี้มีข่าวแดง พักเทรด';
+    const np = newsPause(); if (np) return np.text;
     if (!it.bias.ok) return 'โครงสร้าง 15m ยังไม่ชัด รอก่อน';
     if (!it.zone.ok) return buy ? 'ขาขึ้น แต่ราคายังอยู่ฝั่งแพง รอให้ย่อลงมาฝั่งถูกก่อนหา buy' : 'ขาลง แต่ราคายังอยู่ฝั่งถูก รอให้เด้งขึ้นไปฝั่งแพงก่อนหา sell';
     if (!it.sweep.ok) return buy ? 'อยู่ฝั่งถูกแล้ว รอราคากวาด low บน 5m' : 'อยู่ฝั่งแพงแล้ว รอราคากวาด high บน 5m';
@@ -205,6 +219,8 @@
     const lost = window.SMCJournal ? window.SMCJournal.lossesToday() : 0;
     const warns = [];
     if (lost >= 2) warns.push(`วันนี้แพ้แล้ว ${lost} ไม้ ตามกฎให้เลิกเทรดวันนี้`);
+    const N = window.SMCNews, np = newsPause();
+    if (N && !np) { const e = N.today().find(x => x.t > Date.now() / 1000); if (e) warns.push(`วันนี้มีข่าวแดง ${N.label(e)} ${N.hm(e.t)} (อีก ${N.until(e.t)}) งดเข้า ${N.windowText(e)}`); }
     if (warn) warns.push(`1H เป็น${E.h1 === 1 ? 'ขาขึ้น' : 'ขาลง'} สวนกับ 15m ระวัง ไม้นี้เสี่ยงกว่าปกติ`);
     $('warn').hidden = !warns.length;
     $('warn').textContent = warns.join(' และ ');
@@ -219,7 +235,8 @@
       ['1H ทิศเดียวกับ 15m', E.h1 === E.dir && E.dir !== 0, E.h1 === 1 ? 'ขาขึ้น' : E.h1 === -1 ? 'ขาลง' : 'ไม่ชัด'],
       ['ช่วง killzone', !!kz, kz || 'นอกช่วง'],
       SYMS[k].gold ? ['ตลาดทองเปิด', !goldClosed(), goldClosed() ? 'ปิด' : 'เปิด'] : ['วันธรรมดา', !weekend(), weekend() ? 'เสาร์-อาทิตย์ ระวัง' : 'ปกติ'],
-      ['ไม่มีข่าวแดงวันนี้', !newsToday(), newsToday() ? 'มีข่าว' : 'ตามที่ตั้งไว้'],
+      ['ไม่ติดข่าวแดง', !np, np ? np.badge : !N || !N.loaded ? (N && N.error ? 'ดึงข่าวไม่ได้ เช็คเอง' : 'กำลังโหลด') : N.stale() ? 'ข้อมูลข่าวเก่า เช็คเอง'
+        : (e => e ? `ถัดไป ${N.label(e)} อีก ${N.until(e.t)}` : 'สัปดาห์นี้ไม่มีแล้ว')(N.next())],
     ];
     $('info').innerHTML = info.map(([t, ok, v]) =>
       `<li class="${ok ? 'ok' : 'bad'}"><b class="m">${ok ? ICON_OK : '!'}</b><span>${t}</span><span class="v">${esc(v)}</span></li>`).join('');
@@ -327,7 +344,7 @@
   }
   function checkAlert(k, E) {
     if (!E.key || (!E.ready && !(E.forming && cfg.alertForming))) return;
-    if (newsToday() || (SYMS[k].gold && goldClosed())) return;
+    if (newsPause() || (SYMS[k].gold && goldClosed())) return;
     const kind = E.ready ? 'ready' : 'forming';
     const id = `${k}:${kind}:${E.key}`;
     if (alerted[id]) return;
@@ -374,7 +391,8 @@
     const riskHint = () => ($('riskHint').textContent = `หน่วย ${cfg.acct === 'cent' ? 'USC (100 USC = 1 USD)' : 'USD'} ใช้คำนวณ lot สูงสุดในการ์ดแผน`);
     seg('acctSeg', () => cfg.acct, v => { cfg.acct = v; save(); riskHint(); renderPanel(); });
     riskHint();
-    $('newsDay').checked = newsToday();
+    $('newsDay').checked = manualNews();
+    seg('newsMode', () => cfg.newsMode, v => { cfg.newsMode = v; save(); render(); });
     $('newsDay').addEventListener('change', () => { cfg.newsDay = $('newsDay').checked ? todayTH() : ''; save(); render(); });
     $('notifBtn').addEventListener('click', async () => {
       beep();
@@ -452,7 +470,7 @@
     $('viewDash').hidden = set || jr || lab; $('viewSet').hidden = !set; $('viewJournal').hidden = !jr; $('viewLab').hidden = !lab;
     $('setLink').classList.toggle('on', set); $('jrLink').classList.toggle('on', jr); $('labLink').classList.toggle('on', lab);
     if (set) {
-      $('newsDay').checked = newsToday();
+      $('newsDay').checked = manualNews();
       for (const k of Object.keys(SYMS)) $('offHint' + k).textContent = `Binance ตอนนี้ ${S.ev[k] ? fmt(S.ev[k].price) : '-'}`;
     }
     else if (!jr && !lab) requestAnimationFrame(() => { render(); });
@@ -474,6 +492,7 @@
   }
   window.SMCDesk = { $, esc, fmt, toast, SYMS, NAMES, cfg, adj, lotNum, renderPanel };
   bindSettings();
+  if (window.SMCNews) window.SMCNews.onChange(() => { if (!$('viewDash').hidden) render(); });
   route();
   tick();
   loadConf(); loadOptions();
