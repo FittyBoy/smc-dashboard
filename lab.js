@@ -187,6 +187,22 @@
 
   // open the replay chart on a labelled trade: entry/exit markers + TP/SL boxes, a few candles after the exit
   function review(rec) { setTab('rp', true); openReplay(rec.k, null, rec); }
+  function practiceRec(p) {
+    const dp = p.k === 'XAU' ? 100 : 10, q = x => Math.round(x * dp) / dp;
+    return { id: `p|${p.k}|${p.t}|${p.dir}`, src: 'manual', practice: true, k: p.k, tf: '5m', dir: p.dir, entryT: p.fillT || p.t, entry: q(p.entry),
+      sl: q(p.sl), tp: q(p.tp), exitT: p.exitT || null, exit: q(p.res === 'tp' ? p.tp : p.sl), res: p.res, r: p.r, score: p.score,
+      plan: p.src === 'plan', scan: !p.exitT, placedT: p.t };
+  }
+  // replay the candles after an old practice trade (same rules as resolve()) to find when it filled and ended
+  function scanPractice(R, d) {
+    const buy = R.dir === 1; let j = lb(d.l, R.placedT), filled = !R.plan;
+    for (j++; j < d.l.length; j++) {
+      const b = d.l[j];
+      if (!filled) { if (!(buy ? b.l <= R.entry : b.h >= R.entry)) continue; filled = true; R.entryT = b.t; if (!(buy ? b.l <= R.sl : b.h >= R.sl)) continue; }
+      if ((buy ? b.l <= R.sl : b.h >= R.sl) || (buy ? b.h >= R.tp : b.l <= R.tp)) { R.exitT = b.t + 299; break; }
+    }
+    R.scan = false;
+  }
   async function openReplay(k, i, rec) {
     stopPlay(); setPick(false);
     $('rpLoad').hidden = false; $('rpMsg').textContent = 'กำลังโหลดราคาย้อนหลัง…'; $('rpLoad').classList.remove('err'); $('rpLoad').querySelector('.spin').hidden = false;
@@ -196,6 +212,7 @@
       const d = await load(k, Math.max(L.days, 7, age));
       if (rp.k !== k) $('rpDist').value = k === 'XAU' ? 5 : 300;
       rp.k = k; rp.d = d; rp.trade = null; rp.lastKey = null; rp.review = rec || null; rp.draft = false;
+      if (rec && rec.scan) scanPractice(rec, d);
       if (rec) {
         const ei = lb(d.l, rec.entryT), xi = rec.exitT ? lb(d.l, rec.exitT) : ei + 30;
         i = Math.min(d.l.length - 1, Math.max(W5, xi + 8, ei + 8));
@@ -218,6 +235,7 @@
     const view = rp.k + tf, bar = b => ({ time: b.t + SMCDraw.TH, open: b.o, high: b.h, low: b.l, close: b.c });
     if (jump || view !== rp.view || bars.length < rp.len || bars.length > rp.len + 1) {
       series.setData(bars.map(bar));
+      series.priceScale().applyOptions({ autoScale: true });   // a dragged price axis stops auto-fitting; refit on every jump
       series.applyOptions({ priceFormat: { type: 'price', precision: rp.k === 'XAU' ? 2 : 1, minMove: rp.k === 'XAU' ? 0.01 : 0.1 } });
       // zoom: around the reviewed trade, otherwise the last ~130 candles. Again on the next frame, because the
       // chart may have just become visible (it was in a hidden tab) and resizes after this call
@@ -382,7 +400,7 @@
     card.hidden = !R;
     if (!R) return;
     const o = LB.outcome(R), r = o.r ?? R.r;
-    $('rvTitle').textContent = rp.draft ? 'จุดที่กดเอง (ยังไม่บันทึก)' : R.src === 'engine' ? 'ไม้จาก backtest' : 'จุดที่กดเอง';
+    $('rvTitle').textContent = rp.draft ? 'จุดที่กดเอง (ยังไม่บันทึก)' : R.practice ? `ไม้ฝึก ${R.plan ? 'ตามแผน' : 'เข้าเอง'} ครบ ${R.score}/7` : R.src === 'engine' ? 'ไม้จาก backtest' : 'จุดที่กดเอง';
     $('rvInfo').textContent = `${R.dir === 1 ? 'BUY' : 'SELL'} เข้า ${fmt(R.entry)} ${when(R.entryT)}` +
       (R.exit != null ? `\nออก ${fmt(R.exit)}${R.exitT ? ' ' + when(R.exitT) : ''}` : '\nยังไม่จบในข้อมูลที่มี') +
       (R.sl != null ? `\nSL ${fmt(R.sl)}` : '') + (R.tp != null ? `  TP ${fmt(R.tp)}` : '') +
@@ -458,13 +476,13 @@
         }
         return false;
       }
-      T.pending = false; T.i = rp.cur;
+      T.pending = false; T.i = rp.cur; T.fillT = b.t;
       if (!(buy ? b.l <= T.sl : b.h >= T.sl)) return false; // filled; TP in the fill candle is not counted (order unknown)
     }
     const sl = buy ? b.l <= T.sl : b.h >= T.sl, tp = buy ? b.h >= T.tp : b.l <= T.tp;
     if (!sl && !tp) return false;
     const r = sl ? -1 : Math.abs(T.tp - T.entry) / Math.abs(T.entry - T.sl), bars = rp.cur - T.i;
-    practice.push({ k: rp.k, t: T.t, dir: T.dir, entry: T.entry, sl: T.sl, tp: T.tp, src: T.src, score: T.score, res: sl ? 'sl' : 'tp', r, bars });
+    practice.push({ k: rp.k, t: T.t, fillT: T.fillT || T.t, exitT: b.t + 299, dir: T.dir, entry: T.entry, sl: T.sl, tp: T.tp, src: T.src, score: T.score, res: sl ? 'sl' : 'tp', r, bars });
     savePractice(); rp.trade = null; renderPractice(); stopPlay();
     toast(`ไม้ฝึกจบ: ${sl ? 'โดน SL' : 'ถึง TP'} ${signed(r, 1)}R ใช้เวลา ${bars} แท่ง (${bars * 5} นาที)`, sl ? 'err' : 'ok', false);
     return true;
@@ -496,7 +514,8 @@
     $('ppClear').hidden = !c.length;
     $('ppList').innerHTML = practice.slice(-15).reverse().map(p => `<li class="pp"><span class="badge ${p.dir === 1 ? 'buy' : 'sell'}">${p.dir === 1 ? 'BUY' : 'SELL'}</span>
       <span>${esc(SYMS[p.k]?.short || p.k)} ${when(p.t)}</span><span class="mute">${p.src === 'plan' ? 'ตามแผน' : 'เข้าเอง'} ครบ ${p.score}/7</span>
-      <b class="num ${p.r > 0 ? 'pos' : 'neg'}">${p.res === 'tp' ? 'TP' : 'SL'} ${signed(p.r, 1)}R</b></li>`).join('');
+      <b class="num ${p.r > 0 ? 'pos' : 'neg'}">${p.res === 'tp' ? 'TP' : 'SL'} ${signed(p.r, 1)}R</b>
+      <button class="btn sm pp-view" data-n="${practice.indexOf(p)}">ดูในกราฟ + ทำไม</button></li>`).join('');
   }
 
   // ---------- wiring ----------
@@ -553,6 +572,13 @@
   $('rpBuy').addEventListener('click', () => enter(1, 'manual'));
   $('rpSell').addEventListener('click', () => enter(-1, 'manual'));
   $('rpCancel').addEventListener('click', () => { rp.trade = null; rpRender(false); toast('ยกเลิกไม้ฝึกแล้ว', 'info'); });
+  $('ppList').addEventListener('click', e => {
+    const b = e.target.closest('.pp-view'); if (!b) return;
+    if (rp.trade) return toast('มีไม้ฝึกเปิดอยู่ รอให้จบก่อน แล้วค่อยกดดูไม้เก่า', 'err');
+    const p = practice[+b.dataset.n]; if (!p) return;
+    review(practiceRec(p));
+    requestAnimationFrame(() => $('rpReview').scrollIntoView({ behavior: 'smooth', block: 'start' }));
+  });
   $('ppClear').addEventListener('click', () => {
     const keep = practice.splice(0); savePractice(); renderPractice();
     toast('ล้างประวัติฝึกแล้ว', 'info', false, { label: 'เลิกทำ', fn: () => { practice.push(...keep); savePractice(); renderPractice(); } });
@@ -570,5 +596,5 @@
   renderPractice();
   setTab('bt');
   LB.onChange(() => { if (L.results && L.tab === 'bt') renderResults(); });
-  window.SMCLab = { openReplay, runBacktest, review };
+  window.SMCLab = { openReplay, runBacktest, review, results: () => L.results, explain };   // results/explain: for checking from the console
 }

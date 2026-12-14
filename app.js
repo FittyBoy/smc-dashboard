@@ -130,6 +130,7 @@
     if (viewKey !== S.lastView || n < S.lastSetLen || n > S.lastSetLen + 1 || bars[0].t !== S.firstT) {
       series.setData(bars.map(bar));
       if (viewKey !== S.lastView) {
+        series.priceScale().applyOptions({ autoScale: true });   // a dragged price axis stops auto-fitting; refit on a new symbol/timeframe
         series.applyOptions({ priceFormat: { type: 'price', precision: k === 'XAU' ? 2 : 1, minMove: k === 'XAU' ? 0.01 : 0.1 } });
         chart.timeScale().setVisibleLogicalRange({ from: n - 150, to: n + 14 });
         S.lastView = viewKey;
