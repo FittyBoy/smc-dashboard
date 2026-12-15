@@ -15,7 +15,7 @@
   }
 
   const dirOf = t => (t.side === 'BUY' ? 1 : -1);
-  const rOf = t => { const risk = Math.abs(t.entry - t.sl); return t.exit == null || !risk ? null : (t.exit - t.entry) * dirOf(t) / risk; };
+  const rOf = t => { const risk = t.sl == null ? 0 : Math.abs(t.entry - t.sl); return t.exit == null || !risk ? null : (t.exit - t.entry) * dirOf(t) / risk; };
   const pnlCalc = t => (t.exit == null || !(t.lot > 0) ? null : Math.round((t.exit - t.entry) * dirOf(t) * t.lot * SYMS[t.sym].perLot() * 100) / 100);
   const full7 = t => CK.every(c => t.checks && t.checks[c]);
   const isClosed = t => t.res && t.res !== 'open';
@@ -80,8 +80,9 @@
   $('jPnl').addEventListener('input', () => { pnlTouched = $('jPnl').value !== ''; });
   segInit('jSym'); segInit('jSide', syncResult); segInit('jRes', () => { pnlTouched = false; syncResult(); });
 
-  function validate(t) {
+  function validate(t, old) {
     if (!(t.entry > 0)) return ['jEntry', 'ใส่ราคา Entry'];
+    if (t.sl == null && old && old.mt5) return null;   // imported from MT5 without a stop: keep it as it was traded
     if (!(t.sl > 0)) return ['jSl', 'ใส่ราคา SL ทุกไม้ต้องมี SL'];
     if (t.side === 'BUY' && t.sl >= t.entry) return ['jSl', 'ไม้ BUY ต้องมี SL ต่ำกว่า Entry'];
     if (t.side === 'SELL' && t.sl <= t.entry) return ['jSl', 'ไม้ SELL ต้องมี SL สูงกว่า Entry'];
@@ -91,9 +92,8 @@
     return null;
   }
   $('jSave').addEventListener('click', () => {
-    const t = readForm(), bad = validate(t);
+    const t = readForm(), old = editing ? trades.find(x => x.id === editing) : null, bad = validate(t, old);
     if (bad) { $('jErr').textContent = bad[1]; $('jErr').hidden = false; $(bad[0]).focus(); return; }
-    const old = editing ? trades.find(x => x.id === editing) : null;
     const pnlTyped = parseFloat($('jPnl').value);
     const rec = Object.assign(old || { id: `t${Date.now().toString(36)}`, opened: new Date().toISOString(), unit: D.cfg.acct === 'cent' ? 'USC' : 'USD' }, t);
     if (isClosed(rec)) {
@@ -132,9 +132,10 @@
     const avgR = rs.length ? rs.reduce((a, b) => a + b, 0) / rs.length : null;
     const byUnit = {};
     closed.forEach(t => { if (t.pnl != null) byUnit[t.unit || 'USC'] = (byUnit[t.unit || 'USC'] || 0) + t.pnl; });
-    const follow = list.length ? list.filter(full7).length / list.length : null;
+    const real = list.filter(t => !t.quick && !t.mt5); // quick results and MT5 imports have no checklist
+    const follow = real.length ? real.filter(full7).length / real.length : null;
     const wr = arr => { const w = arr.filter(t => (t.r ?? t.pnl) > 0).length, l = arr.filter(t => (t.r ?? t.pnl) < 0).length; return w + l ? { p: w / (w + l), n: w + l } : null; };
-    const wFull = wr(closed.filter(full7)), wPart = wr(closed.filter(t => !full7(t)));
+    const wFull = wr(closed.filter(full7)), wPart = wr(closed.filter(t => !t.quick && !t.mt5 && !full7(t)));
 
     const tile = (label, val, sub = '', cls = '') => `<div class="tile ${cls}"><small>${label}</small><b class="num">${val}</b>${sub ? `<span>${sub}</span>` : ''}</div>`;
     $('jStats').innerHTML = [
@@ -151,20 +152,30 @@
     $('jInsight').textContent = insight;
 
     curve(closed);
+    byTime(closed);
     $('jEmpty').hidden = list.length > 0;
     $('jList').innerHTML = list.map(t => {
       const miss = CK.filter(c => !(t.checks && t.checks[c])).map(c => NAMES[c]);
       const res = t.res || 'open';
       const tone = !isClosed(t) ? '' : (t.r ?? t.pnl) > 0 ? 'pos' : (t.r ?? t.pnl) < 0 ? 'neg' : '';
+      if (t.quick) return `<li><button class="jt" data-id="${esc(t.id)}">
+        <span class="jt-top"><span class="badge">ผลเร็ว</span><b>${esc(SYMS[t.sym]?.short || t.sym)}</b><span class="mute">${when(t.opened)}</span></span>
+        <span class="jt-bot"><b class="num ${tone}">${signed(t.pnl)} ${esc(t.unit || '')}</b></span></button></li>`;
       return `<li><button class="jt" data-id="${esc(t.id)}">
         <span class="jt-top"><span class="badge ${t.side === 'BUY' ? 'buy' : 'sell'}">${t.side}</span><b>${esc(SYMS[t.sym]?.short || t.sym)}</b><span class="mute">${when(t.opened)}</span><span class="res ${res} ${tone}">${RES[res]}</span></span>
         <span class="jt-mid num">Entry ${fmt(t.entry)}  SL ${fmt(t.sl)}${t.tp != null ? `  TP ${fmt(t.tp)}` : ''}${t.lot ? `  ${(+t.lot).toFixed(2)} lot` : ''}</span>
-        <span class="jt-bot">${isClosed(t) ? `<b class="num ${tone}">${signed(t.pnl)} ${esc(t.unit || '')}</b><span class="num">${signed(t.r, 2)}R</span>` : ''}<span class="tag ${miss.length ? 'miss' : 'full'}">${miss.length ? `ข้าม: ${esc(miss.join(', '))}` : 'ครบ 7 ข้อ'}</span></span>
+        <span class="jt-bot">${isClosed(t) ? `<b class="num ${tone}">${signed(t.pnl)} ${esc(t.unit || '')}</b>${t.r != null ? `<span class="num">${signed(t.r, 2)}R</span>` : ''}` : ''}${t.mt5 && !CK.some(c => t.checks && t.checks[c]) ? '<span class="tag">จาก MT5</span>' : `<span class="tag ${miss.length ? 'miss' : 'full'}">${miss.length ? `ข้าม: ${esc(miss.join(', '))}` : 'ครบ 7 ข้อ'}</span>`}</span>
         ${t.note ? `<span class="jt-note">${esc(t.note)}</span>` : ''}
       </button></li>`;
     }).join('');
   }
-  $('jList').addEventListener('click', e => { const b = e.target.closest('.jt'); if (!b) return; const t = trades.find(x => x.id === b.dataset.id); if (t) openForm(t); });
+  $('jList').addEventListener('click', e => {
+    const b = e.target.closest('.jt'); if (!b) return;
+    const i = trades.findIndex(x => x.id === b.dataset.id); if (i < 0) return;
+    if (!trades[i].quick) return openForm(trades[i]);
+    const [gone] = trades.splice(i, 1); persist(); render(); D.renderPanel(); // a quick result has nothing to edit: tapping removes it
+    toast(`ลบผลเร็ว ${signed(gone.pnl)} ${gone.unit} แล้ว`, 'info', false, { label: 'เลิกทำ', fn: () => { trades.splice(i, 0, gone); persist(); render(); D.renderPanel(); } });
+  });
 
   // cumulative R curve (unit-free, so cent and standard trades can share one line)
   let ch = null, line = null;
@@ -194,6 +205,78 @@
     line.setData(data);
     ch.timeScale().fitContent();
   }
+
+  // ---------- results by time of day (Thai), next to the backtest's finding about the New York killzone ----------
+  function byTime(closed) {
+    const unit = D.cfg.acct === 'cent' ? 'USC' : 'USD';
+    const list = closed.filter(t => t.opened && (t.r ?? t.pnl) != null && (t.unit || 'USC') === unit);
+    $('jTimeWrap').hidden = list.length < 5;
+    if (list.length < 5) return;
+    const hourTH = t => new Date(new Date(t.opened).getTime() + 7 * 3600e3).getUTCHours();
+    const groups = [];
+    for (let h = 0; h < 24; h += 3) groups.push([`${String(h).padStart(2, '0')}:00–${String(h + 3).padStart(2, '0')}:00`, list.filter(t => hourTH(t) >= h && hourTH(t) < h + 3), false]);
+    groups.push(['ช่วง NY killzone', list.filter(t => SMCDraw.kzName(new Date(t.opened).getTime() / 1000) === 'New York'), true]);
+    $('jTime').innerHTML = `<thead><tr><th>เวลาเข้า (ไทย)</th><th>ไม้</th><th>Winrate</th><th>รวม ${unit}</th><th>เฉลี่ย</th></tr></thead><tbody>${groups.filter(([, a]) => a.length).map(([n, a, ny]) => {
+      const w = a.filter(t => (t.r ?? t.pnl) > 0).length, l = a.filter(t => (t.r ?? t.pnl) < 0).length, tot = a.reduce((x, t) => x + (t.pnl || 0), 0);
+      return `<tr class="${ny ? 'cur' : ''}"><th scope="row">${n}</th><td>${a.length}</td><td>${w + l ? Math.round(w / (w + l) * 100) + '%' : '-'}</td><td class="${tot >= 0 ? 'pos' : 'neg'}">${signed(tot)}</td><td>${signed(tot / a.length)}</td></tr>`;
+    }).join('')}</tbody>`;
+  }
+
+  // ---------- import closed positions from an MT5 report (desktop MT5: History > right click > Report > HTML) ----------
+  // The Positions table: open time, position, symbol, type, volume, price, S/L, T/P, close time, price, commission, swap, profit.
+  // Rows are found by their shape (two date-times, buy/sell, a price after the second time), so headers in any language work.
+  const DT = /^(\d{4})\.(\d{2})\.(\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?$/;
+  const num = x => { const v = parseFloat(String(x ?? '').replace(/[\s ]/g, '')); return isNaN(v) ? null : v; };
+  function decode(buf) {
+    const b = new Uint8Array(buf);
+    if (b[0] === 0xFF && b[1] === 0xFE) return new TextDecoder('utf-16le').decode(b);
+    if (b[0] === 0xFE && b[1] === 0xFF) return new TextDecoder('utf-16be').decode(b);
+    let z = 0; for (let i = 1; i < Math.min(b.length, 400); i += 2) if (b[i] === 0) z++;
+    return new TextDecoder(z > 100 ? 'utf-16le' : 'utf-8').decode(b);   // UTF-16 without a BOM: every other byte is 0
+  }
+  function rowsOf(text) {
+    if (/<t[dr][\s>]/i.test(text)) {
+      const doc = new DOMParser().parseFromString(text, 'text/html');
+      return [...doc.querySelectorAll('tr')].map(tr => [...tr.children].filter(td => !td.classList.contains('hidden')).map(td => td.textContent.trim()));
+    }
+    return text.split(/\r?\n/).map(line => line.split(line.includes('\t') ? '\t' : line.includes(';') ? ';' : ',').map(x => x.trim().replace(/^"|"$/g, '')));
+  }
+  function parseMT5(text, tz) {
+    const at = m => new Date(Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +(m[6] || 0)) - tz * 3600e3).toISOString();
+    const out = [], skipped = new Set();
+    for (const c of rowsOf(text)) {
+      const a = c.findIndex(x => DT.test(x)); if (a < 0) continue;
+      const b = c.findIndex((x, i) => i > a + 3 && DT.test(x)); if (b < 0) continue;
+      const type = (c[a + 3] || '').toLowerCase(); if (type !== 'buy' && type !== 'sell') continue;
+      const entry = num(c[a + 5]), exit = num(c[b + 1]), lot = num(String(c[a + 4]).split('/')[0]);
+      if (!(entry > 0) || !(exit > 0) || !(lot > 0)) continue;   // the Orders table has a state ("filled") after its second time
+      const symRaw = c[a + 2] || '', up = symRaw.toUpperCase(), sym = /XAU|GOLD/.test(up) ? 'XAU' : /BTC/.test(up) ? 'BTC' : null;
+      if (!sym) { skipped.add(symRaw); continue; }
+      const money = c.slice(b + 2).map(num).filter(v => v != null);   // commission, swap, profit (and fee in some builds)
+      const sl = num(c[a + 6]) || null, tp = num(c[a + 7]) || null, side = type === 'buy' ? 'BUY' : 'SELL', risk = sl ? Math.abs(entry - sl) : 0;
+      const near = p => p && Math.abs(exit - p) <= Math.max(risk * 0.03, sym === 'XAU' ? 0.05 : 5);
+      const t = { id: `m${c[a + 1] || at(DT.exec(c[a])) + side}`, mt5: true, sym, side, entry, sl, tp, lot, exit, res: near(sl) ? 'sl' : near(tp) ? 'tp' : 'manual',
+        pnl: Math.round(money.reduce((x, v) => x + v, 0) * 100) / 100, opened: at(DT.exec(c[a])), closed: at(DT.exec(c[b])), unit: D.cfg.acct === 'cent' ? 'USC' : 'USD', note: '', checks: {} };
+      t.r = rOf(t);
+      out.push(t);
+    }
+    return { trades: out, skipped: [...skipped] };
+  }
+  $('jMt5Tz').value = D.cfg.mt5Tz;
+  $('jMt5Tz').addEventListener('change', () => { D.cfg.mt5Tz = num($('jMt5Tz').value) || 0; D.save(); });
+  $('jMt5').addEventListener('click', () => $('jMt5File').click());
+  $('jMt5File').addEventListener('change', async () => {
+    const f = $('jMt5File').files[0]; $('jMt5File').value = '';
+    if (!f) return;
+    try {
+      const { trades: inc, skipped } = parseMT5(decode(await f.arrayBuffer()), +D.cfg.mt5Tz || 0);
+      if (!inc.length) throw new Error(skipped.length ? `มีแต่ ${skipped.join(', ')} ซึ่งไม่ใช่ทองหรือ BTC` : 'ไม่เจอตาราง Positions ในไฟล์');
+      const have = new Set(trades.map(t => t.id)), add = inc.filter(t => !have.has(t.id));
+      trades.push(...add); persist(); render(); D.renderPanel();
+      toast(`นำเข้าจาก MT5 แล้ว ${add.length} ไม้${inc.length > add.length ? ` (ข้าม ${inc.length - add.length} ไม้ที่มีอยู่แล้ว)` : ''}${skipped.length ? ` ข้ามสัญลักษณ์อื่น: ${skipped.join(', ')}` : ''}`, 'ok',
+        false, add.length ? { label: 'เลิกทำ', fn: () => { const ids = new Set(add.map(t => t.id)); trades = trades.filter(t => !ids.has(t.id)); persist(); render(); D.renderPanel(); } } : null);
+    } catch (e) { toast(`อ่านรายงาน MT5 ไม่ได้: ${e.message} ใช้ MT5 บนคอม: History > คลิกขวา > Report > HTML`, 'err'); }
+  });
 
   // ---------- export / import ----------
   function download(name, text, type) {
@@ -236,6 +319,21 @@
   // ---------- public ----------
   window.SMCJournal = {
     newFrom(pre) { location.hash = '#journal'; openForm(pre || {}); },
+    // today (Thai day): money won/lost in the account's unit and number of losing trades
+    today() {
+      const day = thDay(Date.now()), unit = D.cfg.acct === 'cent' ? 'USC' : 'USD';
+      const list = trades.filter(t => isClosed(t) && t.closed && thDay(new Date(t.closed).getTime()) === day);
+      return { pnl: Math.round(list.filter(t => (t.unit || 'USC') === unit).reduce((a, t) => a + (t.pnl || 0), 0) * 100) / 100,
+        losses: list.filter(t => (t.r ?? t.pnl) < 0).length };
+    },
+    // a closed trade with only its result, for scalps that are not worth a full entry
+    addQuick(pnl, sym) {
+      const now = new Date().toISOString();
+      trades.push({ id: `q${Date.now().toString(36)}`, quick: true, sym, res: 'manual', pnl, r: null, opened: now, closed: now, unit: D.cfg.acct === 'cent' ? 'USC' : 'USD' });
+      persist(); render(); D.renderPanel();
+    },
+    undoQuick() { const i = trades.map(t => !!t.quick).lastIndexOf(true); if (i >= 0) { trades.splice(i, 1); persist(); render(); D.renderPanel(); } },
+    parseMT5,   // for checking from the console
     lossesToday() {
       const today = thDay(Date.now());
       return trades.filter(t => isClosed(t) && t.closed && thDay(new Date(t.closed).getTime()) === today && (t.r ?? t.pnl) < 0).length;

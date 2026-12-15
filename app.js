@@ -17,12 +17,16 @@
     get(k, d) { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } },
     set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { } },
   };
-  const cfg = Object.assign({ risk: 100, acct: 'cent', btcCs: 1, sound: true, alertForming: false, newsDay: '', newsMode: 'window', tgToken: '', tgChat: '', calcMode: 'r', scTarget: 100, scN: 2, scLot: 0.5, view: 'XAU', tf: '5m', layers: {}, off: {} }, store.get('smc.cfg', {}));
+  const cfg = Object.assign({ risk: 100, acct: 'cent', btcCs: 1, sound: true, alertForming: false, newsDay: '', newsMode: 'window', tgToken: '', tgChat: '', tpMode: '1.5R', spr: {}, skipNY: false, mt5Tz: 0, dayMax: 300, dayN: 2, calcMode: 'r', scTarget: 100, scN: 2, scLot: 0.5, view: 'XAU', tf: '5m', layers: {}, off: {} }, store.get('smc.cfg', {}));
   LAYERS.forEach(l => { if (cfg.layers[l] === undefined) cfg.layers[l] = true; });
   const alerted = store.get('smc.alerted', {});
   // broker price = Binance price + offset (set in settings); the chart itself stays on Binance prices
   const adj = (k, p) => (p == null ? null : p + (+cfg.off[k] || 0));
-  const lotNum = (k, dist) => (dist > 0 ? Math.floor((+cfg.risk || 0) / (dist * SYMS[k].perLot()) * 100) / 100 : 0);
+  // broker spread in price ($), paid once a round trip: settings value, else a rough default until he types his own
+  const SPR_DEF = { XAU: 0.3, BTC: 15 };
+  const sprOf = k => { const v = parseFloat(cfg.spr[k]); return v >= 0 ? v : SPR_DEF[k]; };
+  // lot so that stop distance + spread costs no more than the risk money
+  const lotNum = (k, dist) => (dist > 0 ? Math.floor((+cfg.risk || 0) / ((dist + sprOf(k)) * SYMS[k].perLot()) * 100) / 100 : 0);
   function lotFor(k, dist) {
     const unit = cfg.acct === 'cent' ? 'USC' : 'USD';
     const lot = lotNum(k, dist);
@@ -65,7 +69,7 @@
   }
   async function klines(sym, tf, limit) {
     const k = await getJSON(`${API}/fapi/v1/klines?symbol=${sym}&interval=${tf}&limit=${limit}`, 'Binance');
-    return k.map(x => ({ t: x[0] / 1000, o: +x[1], h: +x[2], l: +x[3], c: +x[4] }));
+    return k.map(x => ({ t: x[0] / 1000, o: +x[1], h: +x[2], l: +x[3], c: +x[4], v: +x[5], tb: +x[9] })); // tb = market-buy volume
   }
   function merge(arr, fresh) {
     for (const b of fresh) {
@@ -74,6 +78,16 @@
       else if (!last || b.t > last.t) arr.push(b);
     }
     if (arr.length > 1500) arr.splice(0, arr.length - 1500);
+  }
+  // TP rule. The engine's TP is the nearest liquidity; '1.5R' takes profit at 1.5 x the stop distance instead
+  // (4-month backtest, same setups: win 16% -> 50%, -0.26R -> +0.25R a trade). The checklist's RR step still uses the liquidity target.
+  function applyTp(E) {
+    const P = E.plan;
+    if (!P || P.tpLiq !== undefined) return E;
+    P.tpLiq = P.tp; P.rrLiq = P.rr;
+    if (cfg.tpMode === '1.5R') { P.tp = P.entry + P.dir * 1.5 * P.risk; P.rr = 1.5; }
+    E.items.rr.val = `ถึง liquidity 1:${P.rrLiq.toFixed(1)}`;
+    return E;
   }
   // fetch enough candles to cover the time since the last one (phone locked, timeframe not shown for a while), so no gap is left
   async function update(k, tf) {
@@ -119,7 +133,7 @@
     const d = S.data[k];
     await Promise.all(CORE.map(tf => update(k, tf)));
     const live = d['5m'][d['5m'].length - 1];
-    const E = SMC.evaluate(d['15m'].slice(0, -1), d['5m'].slice(0, -1), { live, minBuffer: SYMS[k].minBuf });
+    const E = applyTp(SMC.evaluate(d['15m'].slice(0, -1), d['5m'].slice(0, -1), { live, minBuffer: SYMS[k].minBuf }));
     E.H1 = SMC.analyze(d['1h'].slice(0, -1));
     E.h1 = E.H1.swing.trend;
     E.price = live.c;
@@ -141,6 +155,16 @@
     const wd = p.find(x => x.type === 'weekday').value, h = +p.find(x => x.type === 'hour').value;
     return (wd === 'Fri' && h >= 17) || wd === 'Sat' || (wd === 'Sun' && h < 18);
   }
+  // New York killzone: 4-month backtest, 15 setups there won 4 (27%), -0.45R a trade after spread, the worst time of day
+  const NY_STAT = 'backtest 4 เดือน ช่วงนี้ชนะแค่ 4 ใน 15 ไม้';
+  function nyEnd() { // Thai clock time the New York killzone ends (10:00 New York)
+    const now = new Date(), left = ((10 - nyHour()) * 60 - now.getMinutes()) * 60e3;
+    return new Date(now.getTime() + left + TH * 1000).toISOString().slice(11, 16);
+  }
+  function nyPause() {
+    if (!cfg.skipNY || killzone() !== 'New York') return null;
+    return { badge: 'พักช่วง NY', text: `ช่วง NY killzone ถึง ${nyEnd()} น. ตั้งค่าให้งดเข้าไว้ (${NY_STAT})` };
+  }
   const weekend = () => { const d = thaiNow().getUTCDay(); return d === 0 || d === 6; };
   const todayTH = () => thaiNow().toISOString().slice(0, 10);
   const manualNews = () => cfg.newsDay === todayTH();
@@ -155,6 +179,28 @@
     }
     const e = N.block();
     return e ? { badge: 'ใกล้ข่าวแดง', text: `ใกล้ข่าว ${N.label(e)} ${N.hm(e.t)} งดเข้าไม้ใหม่ช่วง ${N.windowText(e)}` } : null;
+  }
+
+  // daily stop: losses / money lost today, from the journal (trades and quick results)
+  function dayStop() {
+    const J = window.SMCJournal; if (!J) return null;
+    const t = J.today(), unit = cfg.acct === 'cent' ? 'USC' : 'USD', max = +cfg.dayMax || 0, n = +cfg.dayN || 0;
+    if (max > 0 && t.pnl <= -max) return { badge: 'พอแล้ววันนี้', text: `วันนี้เสียไปแล้ว ${Math.abs(t.pnl).toLocaleString()} ${unit} ครบเพดาน ${max.toLocaleString()} ${unit} หยุดเทรดวันนี้ พรุ่งนี้ค่อยเริ่มใหม่` };
+    if (n > 0 && t.losses >= n) return { badge: 'พอแล้ววันนี้', text: `วันนี้แพ้แล้ว ${t.losses} ไม้ ครบที่ตั้งไว้ ${n} ไม้ หยุดเทรดวันนี้ พรุ่งนี้ค่อยเริ่มใหม่` };
+    return null;
+  }
+  function renderDay() {
+    const J = window.SMCJournal; if (!J) return;
+    const t = J.today(), unit = cfg.acct === 'cent' ? 'USC' : 'USD', max = +cfg.dayMax || 0, n = +cfg.dayN || 0, stop = dayStop();
+    renderTiles(); // the market badges show the daily stop too
+    $('dayStat').className = `badge ${stop ? 'blocked' : ''}`; $('dayStat').textContent = stop ? 'พอแล้ววันนี้' : 'เทรดต่อได้';
+    $('dayPnl').textContent = `${t.pnl > 0 ? '+' : ''}${t.pnl.toLocaleString('en-US', { maximumFractionDigits: 2 })} ${unit}`;
+    $('dayPnl').className = `num ${t.pnl > 0 ? 'pos' : t.pnl < 0 ? 'neg' : ''}`;
+    $('dayLoss').textContent = n > 0 ? `${t.losses}/${n} ไม้` : `${t.losses} ไม้`;
+    const used = max > 0 ? Math.min(1, Math.max(0, -t.pnl) / max) : 0;
+    $('dayBar').style.width = `${used * 100}%`; $('dayBar').parentElement.hidden = !(max > 0);
+    $('dayRoom').textContent = !max ? 'ยังไม่ได้ตั้งเพดานเงิน (ตั้งค่า > คุมขาดทุนรายวัน)'
+      : stop ? stop.text : `เสียได้อีก ${(max + Math.min(0, t.pnl)).toLocaleString('en-US', { maximumFractionDigits: 2 })} ${unit} ก่อนถึงเพดาน ${max.toLocaleString()} ${unit}`;
   }
 
   // ---------- chart ----------
@@ -249,6 +295,20 @@
     oiSeries.setData(pts);
   }
 
+  // delta of the candle touching the order block, in the trade's direction. Backtest (4 months, TP 1.5R, after spread):
+  // BTC 64% win +0.48R with delta in the direction vs 45% +0.00R for all; gold no better
+  function deltaRow(k, E) {
+    if (!E.items.ob.ok || !E.dir) return [];
+    const name = 'Delta ตอนแตะ OB';
+    if (!E.items.retest.ok) return [[name, null, 'รอราคาแตะ OB']];
+    const b = S.data[k]['5m'][S.data[k]['5m'].length - 1];
+    if (!(b && b.v > 0)) return [[name, null, '-']];
+    const d = (2 * b.tb - b.v) / b.v * E.dir, pct = `${d > 0 ? '+' : '−'}${Math.abs(d * 100).toFixed(0)}%`;
+    // gold: with spread counted, setups with delta in the direction did not do better (50% vs 59% win), so it is shown without a verdict
+    if (SYMS[k].gold) return [[name, null, `${pct} ${d > 0 ? 'ตามทิศ' : 'สวนทิศ'} (ทองดูประกอบเฉยๆ)`]];
+    return [[name, d > 0, `${d > 0 ? `${pct} ตามทิศ` : `${pct} สวนทิศ ระวัง`} (แท่งยังไม่ปิด)`]];
+  }
+
   // ---------- panel ----------
   const NAMES = { bias: 'ทิศ 15m', zone: 'ราคาอยู่ฝั่งถูก/แพง', sweep: 'Sweep บน 5m', choch: 'CHoCH กลับตามทิศ (5m)', ob: 'Order Block (+FVG)', retest: 'ราคาแตะ OB', rr: 'RR อย่างน้อย 1:2' };
   function statusOf(k) {
@@ -256,6 +316,8 @@
     if (!E) return S.err[k] ? { cls: 'blocked', text: 'ดึงราคาไม่ได้' } : { cls: '', text: 'โหลด' };
     if (SYMS[k].gold && goldClosed()) return { cls: 'blocked', text: 'ตลาดปิด' };
     const np = newsPause(); if (np) return { cls: 'blocked', text: np.badge };
+    const ds = dayStop(); if (ds) return { cls: 'blocked', text: ds.badge };
+    const ny = nyPause(); if (ny) return { cls: 'blocked', text: ny.badge };
     if (E.ready) return { cls: 'ready', text: 'Setup ครบ' };
     if (E.forming) return { cls: 'forming', text: 'รอแตะ OB' };
     const n = Object.values(E.items).filter(v => v.ok).length;
@@ -265,6 +327,8 @@
     const it = E.items, buy = E.dir === 1;
     if (SYMS[k].gold && goldClosed()) return 'ตลาดทองปิด (เสาร์-อาทิตย์) เปิดอีกครั้งเช้าวันจันทร์';
     const np = newsPause(); if (np) return np.text;
+    const ds = dayStop(); if (ds) return ds.text;
+    const ny = nyPause(); if (ny) return ny.text;
     if (!it.bias.ok) return 'โครงสร้าง 15m ยังไม่ชัด รอก่อน';
     if (!it.zone.ok) return buy ? 'ขาขึ้น แต่ราคายังอยู่ฝั่งแพง รอให้ย่อลงมาฝั่งถูกก่อนหา buy' : 'ขาลง แต่ราคายังอยู่ฝั่งถูก รอให้เด้งขึ้นไปฝั่งแพงก่อนหา sell';
     if (!it.sweep.ok) return buy ? 'อยู่ฝั่งถูกแล้ว รอราคากวาด low บน 5m' : 'อยู่ฝั่งแพงแล้ว รอราคากวาด high บน 5m';
@@ -289,12 +353,12 @@
     $('ckTitle').textContent = `Setup ${SYMS[k].name}`;
     $('next').textContent = nextStep(k, E);
     const warn = E.dir !== 0 && E.h1 !== 0 && E.h1 !== E.dir;
-    const lost = window.SMCJournal ? window.SMCJournal.lossesToday() : 0;
     const warns = [];
-    if (lost >= 2) warns.push(`วันนี้แพ้แล้ว ${lost} ไม้ ตามกฎให้เลิกเทรดวันนี้`);
     const N = window.SMCNews, np = newsPause();
     if (N && !np) { const e = N.today().find(x => x.t > Date.now() / 1000); if (e) warns.push(`วันนี้มีข่าวแดง ${N.label(e)} ${N.hm(e.t)} (อีก ${N.until(e.t)}) งดเข้า ${N.windowText(e)}`); }
     if (warn) warns.push(`1H เป็น${E.h1 === 1 ? 'ขาขึ้น' : 'ขาลง'} สวนกับ 15m ระวัง ไม้นี้เสี่ยงกว่าปกติ`);
+    const kz = killzone();
+    if (kz === 'New York' && !nyPause()) warns.push(`ตอนนี้ช่วง NY killzone ถึง ${nyEnd()} น. ${NY_STAT} ระวังหรือรอให้พ้นช่วงก่อน`);
     $('warn').hidden = !warns.length;
     $('warn').textContent = warns.join(' และ ');
     const entries = Object.entries(E.items), n = entries.filter(([, v]) => v.ok).length;
@@ -303,16 +367,17 @@
     const cur = entries.findIndex(([, v]) => !v.ok);
     $('check').innerHTML = entries.map(([key, v], i) =>
       `<li class="${v.ok ? 'ok' : ''} ${i === cur ? 'cur' : ''}"><b class="m">${v.ok ? ICON_OK : i + 1}</b><span>${NAMES[key]}</span><span class="v">${esc(v.val)}</span></li>`).join('');
-    const kz = killzone();
     const info = [
       ['1H ทิศเดียวกับ 15m', E.h1 === E.dir && E.dir !== 0, E.h1 === 1 ? 'ขาขึ้น' : E.h1 === -1 ? 'ขาลง' : 'ไม่ชัด'],
-      ['ช่วง killzone', !!kz, kz || 'นอกช่วง'],
+      kz === 'New York' ? ['ช่วงเวลา', false, 'NY killzone สถิติแย่'] : ['ช่วงเวลา', kz ? true : null, kz ? `killzone ${kz}` : 'นอก killzone'],
       SYMS[k].gold ? ['ตลาดทองเปิด', !goldClosed(), goldClosed() ? 'ปิด' : 'เปิด'] : ['วันธรรมดา', !weekend(), weekend() ? 'เสาร์-อาทิตย์ ระวัง' : 'ปกติ'],
+      ...deltaRow(k, E),
       ['ไม่ติดข่าวแดง', !np, np ? np.badge : !N || !N.loaded ? (N && N.error ? 'ดึงข่าวไม่ได้ เช็คเอง' : 'กำลังโหลด') : N.stale() ? 'ข้อมูลข่าวเก่า เช็คเอง'
         : (e => e ? `ถัดไป ${N.label(e)} อีก ${N.until(e.t)}` : 'สัปดาห์นี้ไม่มีแล้ว')(N.next())],
     ];
     $('info').innerHTML = info.map(([t, ok, v]) =>
-      `<li class="${ok ? 'ok' : 'bad'}"><b class="m">${ok ? ICON_OK : '!'}</b><span>${t}</span><span class="v">${esc(v)}</span></li>`).join('');
+      `<li class="${ok == null ? '' : ok ? 'ok' : 'bad'}"><b class="m">${ok == null ? '·' : ok ? ICON_OK : '!'}</b><span>${t}</span><span class="v">${esc(v)}</span></li>`).join('');
+    renderDay();
 
     const P = E.plan;
     $('planCard').hidden = !P;
@@ -321,7 +386,7 @@
       $('planSide').className = `badge ${P.dir === 1 ? '' : 'ready'}`;
       $('plan').innerHTML = [
         ['Entry (ขอบ OB)', fmt(adj(k, P.entry)), ''], ['SL', fmt(adj(k, P.sl)), 'sl'], ['TP', fmt(adj(k, P.tp)), 'tp'],
-        ['ระยะ SL', `$${fmt(P.risk)}`, ''], ['RR', `1:${P.rr.toFixed(1)}`, ''], ['TP ไกล', fmt(adj(k, P.tp2)), ''],
+        ['ระยะ SL', `$${fmt(P.risk)}`, ''], ['RR', `1:${P.rr.toFixed(1)}`, ''], cfg.tpMode === '1.5R' && P.tpLiq != null ? ['TP liquidity', fmt(adj(k, P.tpLiq)), ''] : ['TP ไกล', fmt(adj(k, P.tp2)), ''],
       ].map(([a, b, c]) => `<div class="${c}"><small>${a}</small><b>${b}</b></div>`).join('');
       const off = +cfg.off[k] || 0;
       $('planOff').textContent = off ? `ราคาโบรกแล้ว (Binance ${off > 0 ? '+' : ''}${off.toFixed(2)}) เส้นบนกราฟยังเป็นราคา Binance` : 'ราคา Binance ยังไม่ได้ตั้งส่วนต่างกับโบรก (ตั้งค่า > ราคาโบรก)';
@@ -432,9 +497,22 @@
       throw new Error(`Telegram ตอบกลับ HTTP ${r.status}${d ? ': ' + d : ''}`);
     }
   }
+  // the numbers to type into the trading app: lot for the risk money, and the scalp target price with what a stop-out costs
+  function lotLines(k, P) {
+    const unit = cfg.acct === 'cent' ? 'USC' : 'USD', lot = lotNum(k, P.risk), out = [];
+    out.push(lot >= 0.01 ? `Lot ไม่เกิน ${lot.toFixed(2)} (เสี่ยง ${cfg.risk} ${unit} หักสเปรดแล้ว)` : `เสี่ยง ${cfg.risk} ${unit} ไม่พอ 0.01 lot ข้ามไม้นี้`);
+    if (cfg.calcMode === 'scalp') {
+      const n = Math.max(1, Math.round(+cfg.scN || 0)), per = +cfg.scLot || 0, lots = Math.round(n * per * 100) / 100, tgt = +cfg.scTarget || 0, v = SYMS[k].perLot(), spr = sprOf(k);
+      if (lots > 0 && tgt > 0) {
+        const tp = adj(k, P.entry) + P.dir * tgt / (lots * v), loss = (P.risk + spr) * lots * v;
+        out.push(`Scalp ${n}×${per.toFixed(2)} lot: TP +${tgt} ที่ ${fmt(tp)} · โดน SL เสีย ${Math.round(loss).toLocaleString()} ${unit}`);
+      }
+    }
+    return out.join('\n');
+  }
   function checkAlert(k, E) {
     if (!E.key || (!E.ready && !(E.forming && cfg.alertForming))) return;
-    if (newsPause() || (SYMS[k].gold && goldClosed())) return;
+    if (newsPause() || dayStop() || nyPause() || (SYMS[k].gold && goldClosed())) return;
     const kind = E.ready ? 'ready' : 'forming';
     const id = `${k}:${kind}:${E.key}`;
     if (alerted[id]) return;
@@ -445,7 +523,7 @@
     const head = kind === 'ready' ? `${SYMS[k].name} setup ครบ (${side})` : `${SYMS[k].name} กำลังก่อตัว รอแตะ OB (${side})`;
     const body = P ? `Entry ~${fmt(adj(k, P.entry))}  SL ${fmt(adj(k, P.sl))}  TP ${fmt(adj(k, P.tp))}  RR 1:${P.rr.toFixed(1)}` : '';
     const time = thaiNow().toISOString().slice(11, 16);
-    const text = `${kind === 'ready' ? '✅' : '⏳'} ${head}\n${body}\n${E.items.ob.val}\nเวลา ${time} (ไทย) ดูกราฟยืนยันก่อนเข้า ตั้ง SL ทุกครั้ง`;
+    const text = `${kind === 'ready' ? '✅' : '⏳'} ${head}\n${body}${P ? `\n${lotLines(k, P)}` : ''}\n${E.items.ob.val}\nเวลา ${time} (ไทย) ดูกราฟยืนยันก่อนเข้า ตั้ง SL ทุกครั้ง`;
     beep(); toast(`${head}\n${body}`, 'alert');
     try { if ('Notification' in window && Notification.permission === 'granted') new Notification(head, { body, icon: 'icon.svg' }); } catch { }
     if (cfg.tgToken && cfg.tgChat) telegram(text).catch(e => toast(`ส่ง Telegram ไม่สำเร็จ: ${e.message}`, 'err'));
@@ -464,23 +542,47 @@
       box.innerHTML = `${n} ไม้ × ${per.toFixed(2)} = <b>${lots.toFixed(2)} lot</b> ราคาต้องวิ่ง <b>$${fmt(tgt / (lots * v))}</b> ถึงได้ +${esc(tgt)} ${unit} ใส่ Entry กับ SL เพื่อดูว่าถ้าโดน SL จะเสียเท่าไหร่`;
       return;
     }
-    const buy = sl < e, d = Math.abs(e - sl), move = tgt / (lots * v), tp = buy ? e + move : e - move;
-    const loss = d * lots * v, wins = loss / tgt, need = loss / (loss + tgt);
-    const maxLots = Math.floor(1.5 * tgt / (d * v) * 100) / 100, maxPer = Math.floor(maxLots / n * 100) / 100;
+    const buy = sl < e, d = Math.abs(e - sl), move = tgt / (lots * v), tp = buy ? e + move : e - move, spr = sprOf(k);
+    // the spread is paid on every round trip: a win keeps target - cost, a loss costs the stop + cost
+    const cost = spr * lots * v, net = tgt - cost, loss = d * lots * v + cost;
+    if (net <= 0) {
+      $('calcOut').innerHTML = ''; box.className = 'lot';
+      box.innerHTML = `สเปรด $${fmt(spr)} ที่ ${lots.toFixed(2)} lot เสีย ${Math.round(cost).toLocaleString()} ${unit} ต่อรอบ <b>มากกว่าเป้า +${esc(tgt)}</b> ชนะก็ยังขาดทุน เพิ่มเป้าหรือลด lot`;
+      return;
+    }
+    const wins = loss / net, need = loss / (loss + net);
+    const maxLots = Math.floor(1.5 * tgt / (v * (d + 2.5 * spr)) * 100) / 100, maxPer = Math.floor(maxLots / n * 100) / 100; // loss ≤ 1.5 x net win
     $('calcOut').innerHTML = [['ฝั่ง', buy ? 'BUY' : 'SELL', ''], [`TP ที่ +${tgt}`, fmt(tp), 'tp'], ['ถ้าโดน SL', `−${Math.round(loss).toLocaleString()}`, 'sl'],
-      ['แพ้ 1 ไม้ = กำไร', `${wins.toFixed(1)} ไม้`, ''], ['ต้องชนะอย่างน้อย', `${Math.round(need * 100)}%`, ''], ['lot รวมไม่ควรเกิน', maxLots >= 0.01 ? maxLots.toFixed(2) : '-', '']]
+      ['สเปรดต่อรอบ', `−${Math.round(cost).toLocaleString()}`, ''], ['แพ้ 1 ไม้ = กำไร', `${wins.toFixed(1)} ไม้`, ''], ['ต้องชนะอย่างน้อย', `${Math.round(need * 100)}%`, ''],
+      ['ชนะได้จริง', `+${Math.round(net).toLocaleString()}`, 'tp'], ['lot รวมไม่ควรเกิน', maxLots >= 0.01 ? maxLots.toFixed(2) : '-', ''], ['สเปรดที่ใช้', `$${fmt(spr)}`, '']]
       .map(([a, b, c]) => `<div class="${c}"><small>${a}</small><b>${b}</b></div>`).join('');
     const ok = wins <= 1.5;
     box.className = `lot${ok ? ' ok' : ''}`;
     box.innerHTML = ok
-      ? `โดน SL เสีย ${Math.round(loss).toLocaleString()} ${unit} เท่ากับกำไร ${wins.toFixed(1)} ไม้ <b>ยอมรับได้</b>`
-      : `โดน SL เสีย <b>${Math.round(loss).toLocaleString()} ${unit}</b> เท่ากับกำไร <b>${wins.toFixed(1)} ไม้</b> ต้องชนะ ${Math.round(need * 100)}% ขึ้นไปถึงจะไม่ขาดทุน `
+      ? `โดน SL เสีย ${Math.round(loss).toLocaleString()} ${unit} เท่ากับกำไร ${wins.toFixed(1)} ไม้ (หักสเปรดแล้ว) <b>ยอมรับได้</b>`
+      : `โดน SL เสีย <b>${Math.round(loss).toLocaleString()} ${unit}</b> เท่ากับกำไร <b>${wins.toFixed(1)} ไม้</b> (หักสเปรดแล้ว) ต้องชนะ ${Math.round(need * 100)}% ขึ้นไปถึงจะไม่ขาดทุน `
         + (maxPer >= 0.01 ? `ลดเหลือ <b>${n} ไม้ × ${maxPer.toFixed(2)} lot</b> หรือตั้ง SL ให้ใกล้ขึ้น` : `SL ไกลเกินไปสำหรับเป้านี้ <b>ข้ามไม้นี้</b> หรือตั้ง SL ให้ใกล้ขึ้น`);
+  }
+  // how far price has to run for the scalp target, against the 4-month backtest (spread counted). The price move decides
+  // the result whatever the lot size, so the advice is given in dollars of price
+  function scalpHint(k) {
+    const n = Math.max(1, Math.round(+cfg.scN || 0)), lots = n * (+cfg.scLot || 0), tgt = +cfg.scTarget || 0;
+    if (!(lots > 0 && tgt > 0)) return '';
+    const move = tgt / (lots * SYMS[k].perLot()), m = `$${fmt(move)}`;
+    if (k === 'BTC' && move < 200) return `BTC: เป้านี้ราคาวิ่งแค่ ${m} backtest 4 เดือน 71 ไม้ (สเปรด $15) เป้าที่ราคาวิ่งต่ำกว่า $200 ขาดทุน เช่นวิ่ง $100 ชนะ 61% แต่ต้องชนะ 67% ถึงจะเสมอตัว ลองเป้าที่ราคาวิ่ง $200–300`;
+    if (k === 'XAU' && move < 1) return `ทอง: เป้านี้ราคาวิ่งแค่ ${m} backtest 4 เดือน 37 ไม้ (สเปรด $0.30) เป้าที่วิ่งไม่ถึง $1 ขาดทุน เพราะสเปรดกินกำไรไปเยอะ ลองเป้าที่ราคาวิ่ง $2–3`;
+    if (k === 'XAU' && move < 2) return `ทอง: เป้านี้ราคาวิ่ง ${m} backtest 4 เดือน วิ่ง $1 ได้เปรียบนิดเดียว ส่วนวิ่ง $3 ได้ผลดีกว่าชัด (ชนะ 78% ต้องได้ 66%)`;
+    return '';
   }
   function calc() {
     const scalp = cfg.calcMode === 'scalp';
     $('scBox').hidden = !scalp; $('scNote').hidden = !scalp; $('scUnit').textContent = cfg.acct === 'cent' ? 'USC' : 'USD';
-    if (scalp) return scalpCalc();
+    if (scalp) {
+      const h = scalpHint(cfg.view);
+      $('scWarn').hidden = !h; $('scWarn').textContent = h ? `${h} ดูเป้าที่ดีที่สุดกับราคาล่าสุดได้ที่หน้าฝึก > แบบ Scalp` : '';
+      return scalpCalc();
+    }
+    $('scWarn').hidden = true;
     $('calcLot').className = 'lot';
     const k = cfg.view, e = parseFloat($('cEntry').value), sl = parseFloat($('cSl').value);
     if (!(e > 0) || !(sl > 0) || e === sl) {
@@ -504,13 +606,26 @@
     paint();
   }
   function bindSettings() {
-    const map = { risk: 'value', btcCs: 'value', tgToken: 'value', tgChat: 'value', sound: 'checked', alertForming: 'checked' };
+    const map = { risk: 'value', btcCs: 'value', tgToken: 'value', tgChat: 'value', sound: 'checked', alertForming: 'checked', skipNY: 'checked' };
     for (const [id, prop] of Object.entries(map)) {
       $(id)[prop] = cfg[id];
       $(id).addEventListener('change', () => { cfg[id] = typeof cfg[id] === 'string' ? $(id)[prop].trim() : $(id)[prop]; save(); renderPanel(); });
     }
     const riskHint = () => ($('riskHint').textContent = `หน่วย ${cfg.acct === 'cent' ? 'USC (100 USC = 1 USD)' : 'USD'} ใช้คำนวณ lot สูงสุดในการ์ดแผน`);
     seg('acctSeg', () => cfg.acct, v => { cfg.acct = v; save(); riskHint(); renderPanel(); });
+    seg('tpSeg', () => cfg.tpMode, v => { cfg.tpMode = v; save(); S.lastSetLen = 0; tick(); });
+    for (const k of Object.keys(SYMS)) {
+      const el = $('spr' + k); el.value = sprOf(k);
+      el.addEventListener('input', () => { cfg.spr[k] = el.value; save(); renderPanel(); });
+    }
+    ['dayMax', 'dayN'].forEach(id => { $(id).value = cfg[id]; $(id).addEventListener('input', () => { cfg[id] = $(id).value; save(); renderPanel(); }); });
+    const quick = sign => {
+      const v = parseFloat($('dayAmt').value);
+      if (!(v > 0)) { $('dayAmt').focus(); return toast('ใส่จำนวนเงินของไม้ที่ปิดก่อน', 'err'); }
+      window.SMCJournal.addQuick(sign * v, cfg.view); $('dayAmt').value = '';
+      toast(`บันทึก${sign > 0 ? 'กำไร' : 'ขาดทุน'} ${v.toLocaleString()} ${cfg.acct === 'cent' ? 'USC' : 'USD'} แล้ว`, 'ok', false, { label: 'เลิกทำ', fn: () => window.SMCJournal.undoQuick() });
+    };
+    $('dayWin').addEventListener('click', () => quick(1)); $('dayLose').addEventListener('click', () => quick(-1));
     riskHint();
     $('newsDay').checked = manualNews();
     seg('newsMode', () => cfg.newsMode, v => { cfg.newsMode = v; save(); render(); });
@@ -621,7 +736,7 @@
     })]);
     render();
   }
-  window.SMCDesk = { $, esc, fmt, toast, SYMS, NAMES, cfg, save, adj, lotNum, renderPanel, bars: (k, tf) => S.data[k][tf], plan: k => S.ev[k]?.plan };
+  window.SMCDesk = { $, esc, fmt, toast, SYMS, NAMES, cfg, save, applyTp, sprOf, adj, lotNum, lotLines, renderPanel, bars: (k, tf) => S.data[k][tf], plan: k => S.ev[k]?.plan };
   bindSettings();
   if (window.SMCNews) window.SMCNews.onChange(() => { if (!$('viewDash').hidden) render(); });
   route();

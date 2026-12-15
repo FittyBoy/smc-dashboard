@@ -28,7 +28,7 @@
     const dp = s.k === 'XAU' ? 100 : 10, q = x => (x == null ? null : Math.round(x * dp) / dp);   // broker-style precision
     return {
       id: engineId(s), src: 'engine', k: s.k, tf: '5m', dir: s.dir, entryT: s.t, entry: q(s.entry), sl: q(s.sl), tp: q(s.tp),
-      exitT: s.exitT, exit: q(s.res === 'tp' ? s.tp : s.res === 'sl' ? s.sl : null), res: s.res, r: s.r, rr: s.rr,
+      exitT: s.exitT, exit: q(s.res === 'tp' ? s.tp : s.res === 'sl' ? s.sl : s.exit ?? null), res: s.res === 'time' ? 'manual' : s.res, r: s.r, rr: s.rr,   // 'time' = closed by the time stop
       kz: s.kz || null, h1ok: !!s.h1ok, score: 7,
     };
   }

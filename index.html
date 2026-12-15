@@ -143,6 +143,13 @@ input::-webkit-outer-spin-button,input::-webkit-inner-spin-button{-webkit-appear
 .btn.sm{min-height:38px;padding:6px 12px;font-size:14px}
 .calc{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 12px}
 .calc .field{margin-top:12px}
+.day-kv{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:12px 0 10px}
+.day-kv div{background:var(--bg);border-radius:10px;padding:8px 10px}
+.day-kv small{display:block;color:var(--mute);font-size:13px}.day-kv b{font-size:20px}
+.day-kv .pos{color:#5fe0ad}.day-kv .neg{color:#ff7aa0}
+.day .prog .bar i.neg{background:var(--red)}
+.day-quick{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:8px;margin-top:12px}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
 .calc3{grid-template-columns:repeat(3,minmax(0,1fr));gap:0 8px}
 .calc-mode{margin-top:12px}
 .seg.sm.calc-mode button{flex:1}
@@ -196,6 +203,13 @@ textarea::placeholder{color:#7d89b3}
 #labBt .card+.card,#btOut{margin-top:14px}
 .bt-prog{margin-top:14px}
 .tbl{overflow-x:auto;margin-top:14px}
+.tbl tr.cur th,.tbl tr.cur td{background:rgba(76,201,240,.10)}
+.bt-opts{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center;margin:12px 0 4px}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.bt-ts{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.bt-ts .lab{font-size:14px;color:var(--mute)}
+#btOut .setup-head{flex-wrap:wrap;gap:8px}
+#btTgtWrap h3{margin-top:18px}
 table{width:100%;border-collapse:collapse;font-size:15px;font-variant-numeric:tabular-nums}
 th,td{padding:9px 10px;text-align:right;border-bottom:1px solid var(--line);white-space:nowrap}
 th:first-child,td:first-child,tbody th{text-align:left}
@@ -345,6 +359,19 @@ ol.steps li::marker{color:var(--mute);font-weight:700}
       <ul class="check" id="info"><li class="sk"></li><li class="sk"></li></ul>
     </section>
 
+    <section class="card day">
+      <div class="setup-head"><h2>วันนี้</h2><span class="badge" id="dayStat">-</span></div>
+      <div class="day-kv"><div><small>กำไร/ขาดทุน</small><b id="dayPnl" class="num">0</b></div><div><small>แพ้</small><b id="dayLoss" class="num">0</b></div></div>
+      <div class="prog"><div class="bar"><i id="dayBar" class="neg"></i></div></div>
+      <p class="note" id="dayRoom"></p>
+      <div class="day-quick">
+        <label for="dayAmt" class="sr">จำนวนเงินของไม้ที่เพิ่งปิด</label>
+        <input id="dayAmt" type="number" inputmode="decimal" min="0" step="any" placeholder="ผลไม้ที่เพิ่งปิด">
+        <button class="btn buyb" id="dayWin">ได้</button><button class="btn sellb" id="dayLose">เสีย</button>
+      </div>
+      <p class="note">ปิดไม้แล้วใส่จำนวนเงินกด ได้/เสีย นับรวมกับไม้ในหน้าบันทึก ครบเพดานแล้วเว็บจะหยุดแจ้งเตือนจนถึงพรุ่งนี้</p>
+    </section>
+
     <section class="card" id="newsCard">
       <div class="setup-head"><h2>ข่าว USD</h2><span class="badge" id="newsBadge">โหลด</span></div>
       <p class="next" id="newsNext">กำลังโหลดปฏิทินข่าว…</p>
@@ -375,7 +402,8 @@ ol.steps li::marker{color:var(--mute);font-weight:700}
       </div>
       <div class="plan" id="calcOut"></div>
       <div class="lot" id="calcLot"></div>
-      <p class="note" id="scNote" hidden>ยังไม่รวมค่าสเปรด ไม้ที่ชนะจะได้น้อยกว่านี้เล็กน้อย ตั้ง SL ตั้งแต่ตอนกดทุกครั้ง</p>
+      <p class="warnline" id="scWarn" hidden></p>
+      <p class="note" id="scNote" hidden>หักสเปรดตามที่ตั้งไว้แล้ว (ตั้งค่า > ราคาโบรก แก้ให้ตรงกับในแอป) ตั้ง SL ตั้งแต่ตอนกดทุกครั้ง</p>
       <div class="row"><button class="btn" id="calcLog">บันทึกไม้นี้ลงสมุด</button></div>
     </section>
 
@@ -405,10 +433,21 @@ ol.steps li::marker{color:var(--mute);font-weight:700}
         <span class="hint" id="riskHint">หน่วยเดียวกับบัญชี ใช้คำนวณ lot สูงสุดในการ์ดแผน</span>
       </div>
       <div class="field">
+        <span class="lab">จุดทำกำไร (TP) ของแผน</span>
+        <div class="seg" id="tpSeg"><button data-k="1.5R">1.5 เท่าของ SL (แนะนำ)</button><button data-k="liq">ที่ liquidity</button></div>
+        <span class="hint">ย้อนดู 4 เดือน 108 ไม้: TP 1.5 เท่าชนะ 50% ส่วนที่ liquidity ชนะ 16% และขาดทุนรวม ใช้กับการ์ดแผน การแจ้งเตือน และหน้าฝึก</span>
+      </div>
+      <div class="field">
         <label for="btcCs">Contract size ของ BTCUSD ในโบรก</label>
         <input id="btcCs" type="number" inputmode="decimal" min="0" step="0.01">
         <span class="hint">ดูในแอปเทรด: กดค้างที่ BTCUSD แล้วเลือก Specification ส่วนทองใช้ 100 อัตโนมัติ</span>
       </div>
+    </section>
+
+    <section class="card">
+      <h2>คุมขาดทุนรายวัน</h2>
+      <div class="field"><label for="dayMax">เสียได้ไม่เกินวันละ (หน่วยเดียวกับบัญชี)</label><input id="dayMax" type="number" inputmode="decimal" min="0" step="1"><span class="hint">ใส่ 0 = ไม่จำกัด</span></div>
+      <div class="field"><label for="dayN">แพ้กี่ไม้แล้วหยุด</label><input id="dayN" type="number" inputmode="numeric" min="0" step="1"><span class="hint">ใส่ 0 = ไม่จำกัด ครบข้อใดข้อหนึ่งแล้วเว็บขึ้น "พอแล้ววันนี้" และหยุดแจ้งเตือนจนถึงเที่ยงคืน</span></div>
     </section>
 
     <section class="card">
@@ -419,6 +458,8 @@ ol.steps li::marker{color:var(--mute);font-weight:700}
         <div class="field"><label for="offXAU">ส่วนต่างทอง</label><input id="offXAU" type="number" inputmode="decimal" step="0.01"><span class="hint">โบรก ลบ Binance</span></div>
         <div class="field"><label for="bidBTC">BTC: ราคา Bid ในแอปตอนนี้</label><input id="bidBTC" type="number" inputmode="decimal" step="any"><span class="hint" id="offHintBTC">Binance ตอนนี้ -</span></div>
         <div class="field"><label for="offBTC">ส่วนต่าง BTC</label><input id="offBTC" type="number" inputmode="decimal" step="0.1"><span class="hint">โบรก ลบ Binance</span></div>
+        <div class="field"><label for="sprXAU">สเปรดทอง ($)</label><input id="sprXAU" type="number" inputmode="decimal" min="0" step="0.01"><span class="hint">ในแอป: ราคา Ask ลบ Bid ตอนเทรดปกติ</span></div>
+        <div class="field"><label for="sprBTC">สเปรด BTC ($)</label><input id="sprBTC" type="number" inputmode="decimal" min="0" step="0.1"><span class="hint">หักในตัวคำนวณ lot และหน้าฝึกทุกไม้</span></div>
       </div>
     </section>
 
@@ -430,6 +471,7 @@ ol.steps li::marker{color:var(--mute);font-weight:700}
         <span class="hint">ช่วงที่งด สถานะขึ้นว่าพักเทรด และไม่แจ้งเตือน ดอกเบี้ยเฟดงดต่อ 60 นาทีหลังข่าว</span>
       </div>
       <label class="sw"><span>วันนี้พักเทรดทั้งวัน (ตั้งเอง)<small>ใช้เมื่อมีข่าวที่ปฏิทินไม่รู้ หรืออยากพักเอง <a href="https://www.forexfactory.com/calendar" target="_blank" rel="noopener">เช็คปฏิทินข่าว</a></small></span><input type="checkbox" id="newsDay"><i class="t"></i></label>
+      <label class="sw"><span>งดเข้าช่วง NY killzone<small>backtest 4 เดือน ช่วงนี้ชนะแค่ 4 ใน 15 ไม้ เปิดแล้วสถานะขึ้นว่าพัก และไม่แจ้งเตือนช่วงนั้น (19:00–22:00 น. ช่วง พ.ย.–มี.ค. ช่วงที่เหลือ 18:00–21:00 น.)</small></span><input type="checkbox" id="skipNY"><i class="t"></i></label>
       <label class="sw"><span>เสียงแจ้งเตือน<small>เล่นเสียงบนเครื่องนี้ตอน setup ครบ</small></span><input type="checkbox" id="sound"><i class="t"></i></label>
       <label class="sw"><span>แจ้งตอน setup กำลังก่อตัว<small>มี sweep + CHoCH + OB แล้ว แต่ราคายังไม่แตะ OB</small></span><input type="checkbox" id="alertForming"><i class="t"></i></label>
       <div class="row">
@@ -516,6 +558,18 @@ ol.steps li::marker{color:var(--mute);font-weight:700}
     <div class="tiles" id="jStats"></div>
     <p class="insight" id="jInsight"></p>
     <div id="jCurveWrap" hidden><h3>R สะสม</h3><div id="jCurve"></div></div>
+    <div id="jTimeWrap" hidden><h3>ผลจริงแยกตามเวลาเข้า</h3><div class="tbl"><table id="jTime"></table></div>
+      <p class="note">เทียบกับ backtest 4 เดือนที่ช่วง NY killzone ชนะแค่ 4 ใน 15 ไม้ ถ้าผลจริงของคุณช่วงไหนแย่ซ้ำๆ ลองงดช่วงนั้น</p></div>
+  </section>
+
+  <section class="card">
+    <h2>นำเข้าจาก MT5</h2>
+    <p class="note">ใช้ MT5 บนคอม: แท็บ History คลิกขวา > Report > HTML แล้วเลือกไฟล์นั้น ระบบอ่านเฉพาะตาราง Positions (ไม้ที่ปิดแล้ว) ของทองกับ BTC ไม้ที่นำเข้าแล้วจะไม่ซ้ำ ไม่ต้องใช้รหัส MT5 แอปบนมือถือยังส่งออกรายงานไม่ได้</p>
+    <div class="row">
+      <div class="field"><label for="jMt5Tz">เวลาเซิร์ฟเวอร์ MT5 (GMT+)</label><input id="jMt5Tz" type="number" inputmode="decimal" step="1" min="-12" max="14"><span class="hint">เวลาใน MT5 ช้ากว่าไทย 7 ชม. ใส่ 0, ช้ากว่า 5 ชม. ใส่ 2</span></div>
+      <button class="btn" id="jMt5">เลือกไฟล์รายงาน</button>
+      <input type="file" id="jMt5File" accept=".html,.htm,.csv,.txt,text/html,text/csv" hidden>
+    </div>
   </section>
 
   <section class="card">
@@ -550,7 +604,7 @@ ol.steps li::marker{color:var(--mute);font-weight:700}
       <h2>ระบบทำได้แค่ไหนย้อนหลัง</h2>
       <p class="note">ไล่ราคา 5m ย้อนหลังทีละแท่ง ใช้ checklist 7 ข้อแบบเดียวกับหน้ากราฟ ทุกครั้งที่ครบ 7 ข้อ จะสมมติว่าเข้าที่ขอบ OB แล้วดูว่าราคาไปถึง TP หรือ SL ก่อน</p>
       <div class="row">
-        <div class="seg" id="btDays"><button data-k="3">3 วัน</button><button data-k="7">7 วัน</button><button data-k="14">14 วัน</button></div>
+        <div class="seg" id="btDays"><button data-k="7">7 วัน</button><button data-k="14">14 วัน</button><button data-k="30">30 วัน</button><button data-k="60">60 วัน</button></div>
         <button class="btn p" id="btRun">เริ่มไล่ราคา</button>
       </div>
       <div class="prog bt-prog" id="btProg" hidden><div class="bar"><i id="btBar"></i></div></div>
@@ -558,12 +612,19 @@ ol.steps li::marker{color:var(--mute);font-weight:700}
     </section>
     <div id="btOut" hidden>
       <section class="card">
-        <h2 id="btTitle">ผล</h2>
+        <div class="setup-head"><h2 id="btTitle">ผล</h2><div class="seg sm" id="btView" aria-label="ดูผลแบบ"><button data-k="r">แบบ R</button><button data-k="usc">แบบ Scalp</button></div></div>
+        <p class="note" id="btSub"></p>
+        <div class="bt-opts">
+          <div class="chips" id="btFilt" aria-label="ตัวกรอง"><button class="chip" data-f="noNY"><i></i>ข้ามช่วง NY killzone</button><button class="chip" data-f="dOnly"><i></i>เฉพาะ delta ตามทิศ</button></div>
+          <div class="bt-ts"><span class="lab">ตัดไม้ที่ค้างนาน</span><div class="seg sm" id="btTs"><button data-k="0">ไม่ตัด</button><button data-k="12">เกิน 1 ชม.</button><button data-k="24">เกิน 2 ชม.</button></div></div>
+        </div>
         <div class="tiles" id="btTiles"></div>
         <p class="insight" id="btInsight"></p>
         <div class="tbl"><table id="btTable"></table></div>
-        <div id="btCurveWrap" hidden><h3>R สะสม</h3><div id="btCurve"></div></div>
-        <p class="note">สมมติฐาน: เข้าได้ที่ขอบ OB พอดี ถ้า SL กับ TP โดนในแท่งเดียวกันนับเป็น SL ยังไม่หัก spread และค่าคอม ไม่รู้วันข่าวแดง ทองข้ามช่วงตลาดปิด ผลย้อนหลังไม่ได้รับประกันอนาคต</p>
+        <div id="btTgtWrap" hidden><h3>เป้าเท่าไหร่ดี (lot เท่าเดิม ไม้ชุดเดียวกัน)</h3><div class="tbl"><table id="btTgt"></table></div>
+          <p class="note">เป้าเล็กชนะบ่อยแต่ได้ทีละน้อย สเปรดกินสัดส่วนมาก เป้าใหญ่ชนะน้อยลงแต่ได้มากกว่า ดูช่อง "เฉลี่ย" กับ "ลบสุด" ประกอบกัน ไม้น้อยอย่าเชื่อตัวเลขมาก</p></div>
+        <div id="btCurveWrap" hidden><h3 id="btCurveTitle">R สะสม</h3><div id="btCurve"></div></div>
+        <p class="note">สมมติฐาน: เข้าได้ที่ขอบ OB พอดี ถ้า SL กับ TP โดนในแท่งเดียวกันนับเป็น SL delta มาจากแท่ง 5m ที่แตะ OB (Binance) หักสเปรดตามที่ตั้งไว้แล้ว แต่ยังไม่หักค่าคอม ไม่รู้วันข่าวแดง ทองข้ามช่วงตลาดปิด ผลย้อนหลังไม่ได้รับประกันอนาคต</p>
       </section>
       <section class="card">
         <div class="setup-head"><h2>ทุก setup ที่เจอ</h2><button class="btn sm" id="btSaveAll">บันทึกทุกไม้เป็น label</button></div>

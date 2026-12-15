@@ -12,8 +12,13 @@ phone's localStorage).
   lot size, OI line under the candles (openInterestHist per timeframe + live openInterest),
   confirmations (funding, long/short, OI with price, option max pain), alerts (sound,
   browser notification, Telegram).
+  TP rule (1.5R or liquidity), broker spread (counted in lot sizes and the backtest), daily loss stop,
+  New York killzone warning / optional pause, scalp calculator with a price-move hint.
 - `foot.js` — footprint card (5m): market buys / sells per price step from Binance aggTrades, loaded only while
   the card is open, at most 70 requests a minute. Not part of the checklist.
+- `journal.js` — trade journal in localStorage; imports closed positions from an MT5 HTML report
+  (desktop MT5: History > Report > HTML, UTF-16), results by time of day.
+- `lab.js` — backtest (R or scalp money view, NY / delta filters, time stop, scalp target table) and replay.
 - `news.js` + `data/news.json` — USD economic calendar: news card, chart lines, and a pause 30 min
   around red news (60 min after Fed decisions). ForexFactory's feed has no CORS, so the GitHub
   Action `.github/workflows/news.yml` runs `tools/fetch_news.py` hourly and commits the JSON when it changes.

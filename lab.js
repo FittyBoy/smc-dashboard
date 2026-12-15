@@ -11,7 +11,7 @@
   const when = t => new Date(t * 1000).toLocaleString('th-TH', { timeZone: 'Asia/Bangkok', weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
   const signed = (x, d = 2) => (x == null ? '-' : `${x > 0 ? '+' : ''}${x.toFixed(d)}`);
   const lb = (a, t) => { let lo = 0, hi = a.length; while (lo < hi) { const m = (lo + hi) >> 1; if (a[m].t < t) lo = m + 1; else hi = m; } return lo; };
-  const L = { sym: 'XAU', days: 7, tab: 'bt', data: {} };
+  const L = { sym: 'XAU', days: 30, view: 'r', tab: 'bt', data: {}, ts: 0, noNY: false, dOnly: false };   // ts = time stop in candles (0 = off)
 
   // ---------- segmented controls ----------
   function seg(id, get, set) {
@@ -32,7 +32,7 @@
       if (!r.ok) { let m = ''; try { m = (await r.json()).msg || ''; } catch { } throw new Error(`Binance ตอบกลับ HTTP ${r.status}${m ? ': ' + m : ''}`); }
       const k = await r.json();
       if (!k.length) break;
-      out = k.map(x => ({ t: x[0] / 1000, o: +x[1], h: +x[2], l: +x[3], c: +x[4] })).concat(out);
+      out = k.map(x => ({ t: x[0] / 1000, o: +x[1], h: +x[2], l: +x[3], c: +x[4], v: +x[5], tb: +x[9] })).concat(out);   // tb = market-buy volume
       end = k[0][0] - 1;
       if (k.length < lim) break;
     }
@@ -50,24 +50,51 @@
     const tEnd = d.l[i].t + 300, hj = lb(d.h, tEnd - 899);
     const lWin = d.l.slice(Math.max(0, i + 1 - W5), i + 1), hWin = d.h.slice(Math.max(0, hj - W15), hj);
     if (hWin.length < 120 || lWin.length < 120) return null;
-    const E = SMC.evaluate(hWin, lWin, { live: d.l[i], minBuffer: SYMS[k].minBuf });
+    const E = D.applyTp(SMC.evaluate(hWin, lWin, { live: d.l[i], minBuffer: SYMS[k].minBuf }));
     return { E, hWin, hj, lOff: i + 1 - lWin.length, hOff: hj - hWin.length };
   }
   const h1Trend = (d, t) => { const n = lb(d.h1, t + 300 - 3599); return n > 80 ? SMC.analyze(d.h1.slice(Math.max(0, n - 500), n)).swing.trend : 0; };
 
   // ---------- backtest ----------
-  function simulate(d, i, E, k) {
-    const P = E.plan, buy = P.dir === 1, t = d.l[i].t;
-    const hitSL = b => (buy ? b.l <= P.sl : b.h >= P.sl), hitTP = b => (buy ? b.h >= P.tp : b.l <= P.tp);
-    let res = 'open', exitT = null;
-    if (hitSL(d.l[i])) { res = 'sl'; exitT = t; } // touched the OB and the stop inside the same candle
-    else for (let j = i + 1; j < d.l.length; j++) {
-      const b = d.l[j];
-      if (hitSL(b)) { res = 'sl'; exitT = b.t; break; } // stop checked first when both are hit in one candle
-      if (hitTP(b)) { res = 'tp'; exitT = b.t; break; }
-    }
-    return { i, t, dir: P.dir, entry: P.entry, sl: P.sl, tp: P.tp, rr: P.rr, res, exitT, r: res === 'tp' ? P.rr : res === 'sl' ? -1 : null, kz: SMCDraw.kzName(t), h1ok: h1Trend(d, t) === P.dir, k };
+  // a READY setup as found (no result yet): results are worked out at render time, so the time stop, filters,
+  // spread and scalp target can change without running the backtest again
+  function found(d, i, E, k) {
+    const P = E.plan, t = d.l[i].t, b = d.l[i];
+    return { i, t, k, dir: P.dir, entry: P.entry, sl: P.sl, tp: P.tp, rr: P.rr, risk: P.risk, kz: SMCDraw.kzName(t), h1ok: h1Trend(d, t) === P.dir,
+      dR: b.v > 0 ? (2 * b.tb - b.v) / b.v * P.dir : null };   // delta of the candle that touched the OB, in the trade's direction
   }
+  // first of SL / target / time stop after the touch candle. The stop is checked first when both are hit in one candle
+  function exitAt(d, s, tp, N) {
+    const buy = s.dir === 1, hitSL = b => (buy ? b.l <= s.sl : b.h >= s.sl), hitTP = b => (buy ? b.h >= tp : b.l <= tp);
+    if (hitSL(d.l[s.i])) return { res: 'sl', move: -s.risk, t: d.l[s.i].t };   // touched the OB and the stop inside the same candle
+    for (let j = s.i + 1; j < d.l.length; j++) {
+      const b = d.l[j];
+      if (hitSL(b)) return { res: 'sl', move: -s.risk, t: b.t };
+      if (hitTP(b)) return { res: 'tp', move: Math.abs(tp - s.entry), t: b.t };
+      if (N && j - s.i >= N) return { res: 'time', move: (b.c - s.entry) * s.dir, t: b.t, exit: b.c };   // still open after N candles: out at the close
+    }
+    return { res: 'open', move: null, t: null };
+  }
+  // the scalp target and lots from the calculator's Scalp mode
+  function scalpOpts(k) {
+    const c = D.cfg, lots = Math.round(Math.max(1, Math.round(+c.scN || 0)) * (+c.scLot || 0) * 100) / 100;
+    return { tgt: +c.scTarget || 0, lots, v: SYMS[k].perLot(), spr: D.sprOf(k) };
+  }
+  // money result of one setup with a scalp target (same entry and stop as the plan)
+  function scalpRes(d, s, o, tgt, N) {
+    if (!(o.lots > 0 && tgt > 0)) return { usc: null, uscRes: 'open', uscT: null };
+    const x = exitAt(d, s, s.entry + s.dir * tgt / (o.lots * o.v), N);
+    return { usc: x.move == null ? null : x.move * o.lots * o.v - o.spr * o.lots * o.v, uscRes: x.res, uscT: x.t };
+  }
+  function evaluate(R) {
+    const spr = D.sprOf(R.k), o = scalpOpts(R.k), N = L.ts;
+    return R.raw.map(s => {
+      const x = exitAt(R.d, s, s.tp, N), cost = spr / s.risk;   // the spread in R, paid on every trade
+      return { ...s, res: x.res, exitT: x.t, exit: x.exit, r: x.move == null ? null : x.move / s.risk - cost, ...scalpRes(R.d, s, o, o.tgt, N) };
+    });
+  }
+  const isNY = s => s.kz === 'New York', dOk = s => s.dR != null && s.dR > 0;
+  const pass = s => (!L.noNY || !isNY(s)) && (!L.dOnly || dOk(s));
   let running = false;
   async function runBacktest() {
     if (running) return;
@@ -90,50 +117,80 @@
         const st = stateAt(d, i, k);
         if (!st) continue;
         const E = st.E;
-        if (E.ready && E.key && !seen.has(E.key) && E.plan && E.plan.tp != null) { seen.add(E.key); sigs.push(simulate(d, i, E, k)); }
+        if (E.ready && E.key && !seen.has(E.key) && E.plan && E.plan.tpLiq != null) { seen.add(E.key); sigs.push(found(d, i, E, k)); }
       }
       $('btBar').style.width = '100%';
       $('btProgTxt').textContent = `ไล่ครบ ${total.toLocaleString()} แท่ง (${when(d.l[start].t)} ถึง ${when(d.l[d.l.length - 1].t)})`;
-      L.results = { k, days, sigs };
+      L.results = { k, days, d, raw: sigs, sigs: [], tp: D.cfg.tpMode, unit: D.cfg.acct === 'cent' ? 'USC' : 'USD' };
       renderResults();
     } catch (e) {
       toast(`ย้อนดูผลไม่สำเร็จ: ${e.message}`, 'err');
       $('btProg').hidden = true;
     } finally { running = false; btn.disabled = false; btn.innerHTML = old; }
   }
-  function stats(list) {
-    const c = list.filter(s => s.r != null), w = c.filter(s => s.r > 0).length;
+  // results either in R (key r, closed at exitT) or in money for the scalp target (key usc, closed at uscT)
+  const KEYS = { r: ['r', 'exitT'], usc: ['usc', 'uscT'] };
+  function stats(list, view = 'r') {
+    const [v, tk] = KEYS[view], c = list.filter(s => s[v] != null), w = c.filter(s => s[v] > 0).length;
     let eq = 0, peak = 0, dd = 0;
-    c.slice().sort((a, b) => a.exitT - b.exitT).forEach(s => { eq += s.r; peak = Math.max(peak, eq); dd = Math.min(dd, eq - peak); });
-    const tot = c.reduce((a, s) => a + s.r, 0);
-    return { n: c.length, open: list.length - c.length, w, l: c.length - w, wr: c.length ? w / c.length : null, tot, avg: c.length ? tot / c.length : null, dd };
+    c.slice().sort((a, b) => a[tk] - b[tk]).forEach(s => { eq += s[v]; peak = Math.max(peak, eq); dd = Math.min(dd, eq - peak); });
+    const tot = c.reduce((a, s) => a + s[v], 0), wins = c.filter(s => s[v] > 0), loss = c.filter(s => s[v] <= 0);
+    const aw = wins.length ? wins.reduce((a, s) => a + s[v], 0) / wins.length : 0, al = loss.length ? -loss.reduce((a, s) => a + s[v], 0) / loss.length : 0;
+    return { n: c.length, open: list.length - c.length, w, l: c.length - w, wr: c.length ? w / c.length : null, tot, avg: c.length ? tot / c.length : null, dd, need: loss.length && wins.length ? al / (aw + al) : null }; // break-even winrate
   }
   let curveChart = null, curveLine = null;
   function renderResults() {
     const R = L.results; if (!R) return;
     $('btOut').hidden = false;
-    const all = stats(R.sigs), pct = x => (x == null ? '-' : `${Math.round(x * 100)}%`);
+    const all = evaluate(R), shown = all.filter(pass), o = scalpOpts(R.k), spr = D.sprOf(R.k);
+    R.sigs = shown; R.all = all; R.spr = spr; R.sc = o;
+    const V = L.view, U = V === 'r' ? 'R' : ` ${R.unit}`, st = stats(shown, V), pct = x => (x == null ? '-' : `${Math.round(x * 100)}%`);
+    const money = x => (V === 'r' ? `${signed(x, 1)}R` : `${signed(Math.round(x), 0)}${U}`), money2 = x => (V === 'r' ? `${signed(x)}R` : `${signed(Math.round(x), 0)}${U}`);
+    const tsTxt = L.ts ? ` ค้างเกิน ${L.ts * 5 / 60} ชม. ปิดที่ราคาตอนนั้น` : '';
+    $('btSub').textContent = (V === 'r'
+      ? `ออกที่ TP ${R.tp === '1.5R' ? '1.5R' : 'liquidity'} หรือ SL${tsTxt} หักสเปรด $${fmt(spr)} ต่อไม้แล้ว`
+      : `แบบ Scalp: เป้า +${o.tgt} ${R.unit} ที่ ${o.lots.toFixed(2)} lot (ราคาวิ่ง $${fmt(o.tgt / (o.lots * o.v))}) SL ตามแผน${tsTxt} หักสเปรด $${fmt(spr)} = ${Math.round(spr * o.lots * o.v)} ${R.unit} ต่อไม้แล้ว เปลี่ยนเป้าหรือ lot ได้ที่ตัวคำนวณในหน้ากราฟ`)
+      + (shown.length < all.length ? ` · กรองเหลือ ${shown.length} จาก ${all.length} ไม้` : '');
     const tile = (label, val, sub = '', cls = '') => `<div class="tile ${cls}"><small>${label}</small><b class="num">${val}</b>${sub ? `<span>${sub}</span>` : ''}</div>`;
-    $('btTitle').textContent = `ผล ${SYMS[R.k].name} ย้อนหลัง ${R.days} วัน`;
+    $('btTitle').textContent = `ผล ${SYMS[R.k].name} ย้อนหลัง ${R.days} วัน (TP ${R.tp === '1.5R' ? '1.5R' : 'ที่ liquidity'})`;
     $('btTiles').innerHTML = [
-      tile('Setup ครบ 7 ข้อ', R.sigs.length, all.open ? `ยังไม่จบ ${all.open}` : 'จบครบทุกไม้'),
-      tile('Winrate', pct(all.wr), `TP ${all.w} SL ${all.l}`),
-      tile('R รวม', all.n ? `${signed(all.tot, 1)}R` : '-', 'ถ้าเสี่ยงไม้ละ 1R', all.tot >= 0 ? 'pos' : 'neg'),
-      tile('R เฉลี่ยต่อไม้', all.avg == null ? '-' : `${signed(all.avg)}R`, 'มากกว่า 0 คือได้เปรียบ', (all.avg || 0) >= 0 ? 'pos' : 'neg'),
-      tile('ขาดทุนต่อเนื่องสูงสุด', all.n ? `${all.dd.toFixed(1)}R` : '-', 'จากจุดสูงสุดของพอร์ต', 'neg'),
+      tile('Setup ครบ 7 ข้อ', shown.length, st.open ? `ยังไม่จบ ${st.open}` : 'จบครบทุกไม้'),
+      tile('Winrate', pct(st.wr), `ชนะ ${st.w} แพ้ ${st.l}${st.need != null ? ` · ต้องได้ ${pct(st.need)}` : ''}`),
+      tile('รวม', st.n ? money(st.tot) : '-', V === 'r' ? 'ถ้าเสี่ยงไม้ละ 1R' : 'ทุกไม้รวมกัน', st.tot >= 0 ? 'pos' : 'neg'),
+      tile('เฉลี่ยต่อไม้', st.avg == null ? '-' : money2(st.avg), 'มากกว่า 0 คือได้เปรียบ', (st.avg || 0) >= 0 ? 'pos' : 'neg'),
+      tile('ขาดทุนต่อเนื่องสูงสุด', st.n ? money(st.dd) : '-', 'จากจุดสูงสุดของพอร์ต', 'neg'),
     ].join('');
-    const rows = [
-      ['ทุก setup', R.sigs],
-      ['ในช่วง killzone', R.sigs.filter(s => s.kz)],
-      ['1H ทิศเดียวกัน', R.sigs.filter(s => s.h1ok)],
-      ['killzone และ 1H ตรงกัน', R.sigs.filter(s => s.kz && s.h1ok)],
-    ].map(([n, l]) => { const s = stats(l); return `<tr><th scope="row">${n}</th><td>${s.n}</td><td>${pct(s.wr)}</td><td class="${s.tot >= 0 ? 'pos' : 'neg'}">${s.n ? signed(s.tot, 1) + 'R' : '-'}</td><td>${s.avg == null ? '-' : signed(s.avg) + 'R'}</td></tr>`; }).join('');
-    $('btTable').innerHTML = `<thead><tr><th>กลุ่ม</th><th>ไม้ที่จบ</th><th>Winrate</th><th>R รวม</th><th>R เฉลี่ย</th></tr></thead><tbody>${rows}</tbody>`;
-    $('btInsight').textContent = all.n < 30
-      ? `มีแค่ ${all.n} ไม้ที่จบแล้ว ยังน้อยเกินไปจะสรุปว่าระบบดีหรือไม่ดี ลองช่วง 14 วัน หรือดูทั้งทองและ BTC แล้วใช้คู่กับสมุดบันทึก`
-      : `มี ${all.n} ไม้ เริ่มพอดูแนวโน้มได้ เทียบแต่ละกลุ่มในตาราง ว่าการรอ killzone หรือรอ 1H ตรงกันช่วยให้ R เฉลี่ยดีขึ้นไหม`;
+    // groups are always counted from every setup, so the filters can be compared
+    const groups = [
+      ['ทุก setup', all],
+      ['ไม่เข้าช่วง NY killzone', all.filter(s => !isNY(s))],
+      ['delta ตอนแตะ OB ตามทิศ', all.filter(dOk)],
+      ['ทั้งสองข้อ', all.filter(s => !isNY(s) && dOk(s))],
+      ['1H ทิศเดียวกัน', all.filter(s => s.h1ok)],
+      ['เข้าช่วง NY killzone', all.filter(isNY)],
+    ];
+    const rows = groups.map(([n, l]) => { const g = stats(l, V); return `<tr><th scope="row">${n}</th><td>${g.n}</td><td>${pct(g.wr)}</td><td class="${g.tot >= 0 ? 'pos' : 'neg'}">${g.n ? money(g.tot) : '-'}</td><td>${g.avg == null ? '-' : money2(g.avg)}</td></tr>`; }).join('');
+    $('btTable').innerHTML = `<thead><tr><th>กลุ่ม (ทุกไม้ ไม่สนตัวกรอง)</th><th>ไม้ที่จบ</th><th>Winrate</th><th>รวม</th><th>เฉลี่ย</th></tr></thead><tbody>${rows}</tbody>`;
+    const ny = stats(all.filter(isNY), V), dl = stats(all.filter(dOk), V), base = stats(all, V);
+    const better = g => g.avg != null && base.avg != null && g.n >= 3 && g.avg > base.avg;
+    $('btInsight').textContent = (st.n < 30
+      ? `มีแค่ ${st.n} ไม้ที่จบแล้ว ยังน้อยเกินไปจะสรุปว่าระบบดีหรือไม่ดี ${R.days < 60 ? 'ลองช่วง 60 วัน หรือ' : ''}ดูทั้งทองและ BTC แล้วใช้คู่กับสมุดบันทึก`
+      : `มี ${st.n} ไม้ เริ่มพอดูแนวโน้มได้`)
+      + (ny.n ? ` ช่วง NY killzone ${ny.n} ไม้ ชนะ ${pct(ny.wr)}` : '')
+      + (dl.n ? ` · delta ตามทิศ ${dl.n} ไม้ ${better(dl) ? 'ดีกว่าทุกไม้รวมกัน' : 'ไม่ได้ดีกว่าทุกไม้รวมกัน'}` : '');
+    // which scalp target would have done best, same lots and same setups (the filters apply)
+    $('btTgtWrap').hidden = V !== 'usc' || !(o.lots > 0 && o.tgt > 0);
+    if (V === 'usc' && o.lots > 0 && o.tgt > 0) {
+      const tg = [0.5, 1, 1.5, 2, 3, 4].map(m => Math.round(o.tgt * m));
+      $('btTgt').innerHTML = `<thead><tr><th>เป้า</th><th>ราคาวิ่ง</th><th>ไม้ที่จบ</th><th>Winrate</th><th>ต้องได้</th><th>รวม</th><th>เฉลี่ย</th><th>ลบสุด</th></tr></thead><tbody>${tg.map(t => {
+        const g = stats(shown.map(s => ({ ...s, ...scalpRes(R.d, s, o, t, L.ts) })), 'usc');
+        return `<tr class="${t === o.tgt ? 'cur' : ''}"><th scope="row">+${t}${t === o.tgt ? ' (ตอนนี้)' : ''}</th><td>$${fmt(t / (o.lots * o.v))}</td><td>${g.n}</td><td>${pct(g.wr)}</td><td>${pct(g.need)}</td>`
+          + `<td class="${g.tot >= 0 ? 'pos' : 'neg'}">${g.n ? signed(Math.round(g.tot), 0) : '-'}</td><td>${g.avg == null ? '-' : signed(Math.round(g.avg), 0)}</td><td class="neg">${g.n ? Math.round(g.dd).toLocaleString() : '-'}</td></tr>`;
+      }).join('')}</tbody>`;
+    }
     // cumulative R
-    const pts = R.sigs.filter(s => s.r != null).sort((a, b) => a.exitT - b.exitT);
+    const [vk, tk] = KEYS[V], pts = shown.filter(s => s[vk] != null).sort((a, b) => a[tk] - b[tk]);
+    $('btCurveTitle').textContent = V === 'r' ? 'R สะสม' : `${R.unit} สะสม`;
     $('btCurveWrap').hidden = pts.length < 2;
     if (pts.length >= 2) {
       if (!curveChart) {
@@ -142,22 +199,25 @@
           grid: { vertLines: { visible: false }, horzLines: { color: '#1d2a57' } }, rightPriceScale: { borderVisible: false },
           timeScale: { borderVisible: false, timeVisible: true }, handleScroll: false, handleScale: false, crosshair: { mode: 0 },
         });
-        curveLine = curveChart.addBaselineSeries({ baseValue: { type: 'price', price: 0 }, topLineColor: '#2fd99a', topFillColor1: 'rgba(20,176,122,.3)', topFillColor2: 'rgba(20,176,122,.02)', bottomLineColor: '#ff4f7f', bottomFillColor1: 'rgba(228,0,70,.02)', bottomFillColor2: 'rgba(228,0,70,.3)', lineWidth: 2, priceFormat: { type: 'custom', formatter: v => `${v.toFixed(1)}R` } });
+        curveLine = curveChart.addBaselineSeries({ baseValue: { type: 'price', price: 0 }, topLineColor: '#2fd99a', topFillColor1: 'rgba(20,176,122,.3)', topFillColor2: 'rgba(20,176,122,.02)', bottomLineColor: '#ff4f7f', bottomFillColor1: 'rgba(228,0,70,.02)', bottomFillColor2: 'rgba(228,0,70,.3)', lineWidth: 2 });
       }
       let sum = 0, last = 0;
-      const data = pts.map(s => { sum += s.r; let time = s.exitT + 7 * 3600; if (time <= last) time = last + 1; last = time; return { time, value: Math.round(sum * 100) / 100 }; });
+      const data = pts.map(s => { sum += s[vk]; let time = s[tk] + 7 * 3600; if (time <= last) time = last + 1; last = time; return { time, value: Math.round(sum * 100) / 100 }; });
       data.unshift({ time: data[0].time - 300, value: 0 });
       curveLine.setData(data); curveChart.timeScale().fitContent();
+      curveLine.applyOptions({ priceFormat: { type: 'custom', formatter: v => (V === 'r' ? `${v.toFixed(1)}R` : Math.round(v).toLocaleString()) } });
     }
-    const RES = { tp: 'TP', sl: 'SL', open: 'ยังไม่จบ' };
-    $('btList').innerHTML = R.sigs.slice().reverse().map((s, n) => `<li class="bt">
+    const RES = { tp: 'TP', sl: 'SL', time: 'ตัดเวลา', open: 'ยังไม่จบ' };
+    $('btList').innerHTML = shown.slice().reverse().map((s, n) => `<li class="bt">
       <span class="jt-top"><span class="badge ${s.dir === 1 ? 'buy' : 'sell'}">${s.dir === 1 ? 'BUY' : 'SELL'}</span><span class="mute">${when(s.t)}</span>
-        <span class="res ${s.r > 0 ? 'pos' : s.r < 0 ? 'neg' : ''}">${RES[s.res]}${s.r != null ? ` ${signed(s.r, 1)}R` : ''}</span></span>
+        ${V === 'r' ? `<span class="res ${s.r > 0 ? 'pos' : s.r < 0 ? 'neg' : ''}">${RES[s.res]}${s.r != null ? ` ${signed(s.r, 1)}R` : ''}</span>`
+          : `<span class="res ${s.usc > 0 ? 'pos' : s.usc < 0 ? 'neg' : ''}">${RES[s.uscRes]}${s.usc != null ? ` ${signed(Math.round(s.usc), 0)} ${R.unit}` : ''}</span>`}</span>
       <span class="jt-mid num">Entry ${fmt(s.entry)}  SL ${fmt(s.sl)}  TP ${fmt(s.tp)}  RR 1:${s.rr.toFixed(1)}</span>
-      <span class="jt-bot"><span class="tag ${s.kz ? 'full' : 'miss'}">${s.kz ? `ใน killzone ${s.kz}` : 'นอก killzone'}</span><span class="tag ${s.h1ok ? 'full' : 'miss'}">${s.h1ok ? '1H ตรงกัน' : '1H ไม่ตรง'}</span>
+      <span class="jt-bot"><span class="tag ${isNY(s) ? 'miss' : s.kz ? 'full' : ''}">${isNY(s) ? 'ช่วง NY killzone' : s.kz ? `ใน killzone ${s.kz}` : 'นอก killzone'}</span><span class="tag ${s.h1ok ? 'full' : 'miss'}">${s.h1ok ? '1H ตรงกัน' : '1H ไม่ตรง'}</span>
+        ${s.dR != null ? `<span class="tag ${dOk(s) ? 'full' : 'miss'}">delta ${s.dR > 0 ? '+' : '−'}${Math.abs(Math.round(s.dR * 100))}% ${dOk(s) ? 'ตามทิศ' : 'สวนทิศ'}</span>` : ''}
         ${LB.summary(LB.fromSig(s))}<span class="lb-act"><button class="btn sm" data-lab="${n}">ติด label</button><button class="btn sm" data-i="${n}">ดูในกราฟ</button></span></span>
       <div class="lb-slot" hidden></div>
-    </li>`).join('') || '<li class="note">ไม่เจอ setup ที่ครบ 7 ข้อในช่วงนี้</li>';
+    </li>`).join('') || `<li class="note">${R.raw.length ? 'ไม่มีไม้ที่ผ่านตัวกรอง' : 'ไม่เจอ setup ที่ครบ 7 ข้อในช่วงนี้'}</li>`;
   }
   const sigAt = n => { const a = L.results.sigs; return a[a.length - 1 - n]; }; // list is newest first
   $('btList').addEventListener('click', e => {
@@ -530,6 +590,11 @@
   paintTab = seg('labTab', () => L.tab, setTab);
   seg('labSym', () => L.sym, v => { L.sym = v; if (L.tab === 'rp') openReplay(v, null); });
   seg('btDays', () => L.days, v => { L.days = +v; });
+  seg('btView', () => L.view, v => { L.view = v; renderResults(); });
+  seg('btTs', () => L.ts, v => { L.ts = +v; renderResults(); });
+  const paintFilt = () => [...$('btFilt').children].forEach(b => { b.classList.toggle('on', !!L[b.dataset.f]); b.setAttribute('aria-pressed', !!L[b.dataset.f]); });
+  $('btFilt').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; L[b.dataset.f] = !L[b.dataset.f]; paintFilt(); renderResults(); });
+  paintFilt();
   seg('rpTf', () => rp.tf, v => { rp.tf = v; rpRender(true); });
   $('btRun').addEventListener('click', runBacktest);
   $('rpNext').addEventListener('click', () => step(1));
