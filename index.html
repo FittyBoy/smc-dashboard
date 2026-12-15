@@ -76,6 +76,12 @@ main{padding:14px max(2.4vw,12px) 28px;animation:in .3s var(--ease)}
 @keyframes sp{to{transform:rotate(1turn)}}
 .legend{font-size:14px;color:var(--mute);margin:0;padding:10px 14px;border-top:1px solid var(--line)}
 
+.card.fp{padding:0;overflow:hidden}
+.fp-head{display:flex;align-items:center;gap:10px;padding:10px 14px}
+.fp-head .btn{margin-left:auto}
+.fp-note{margin:0;padding:0 14px 10px;font-weight:600;min-height:1.5em}
+#fpWrap{position:relative;min-height:320px;border-top:1px solid var(--line);background:var(--bg)}
+#fpCv{display:block;width:100%}
 .setup-head{display:flex;align-items:center;justify-content:space-between;gap:10px}
 .next{margin:10px 0 12px;font-size:17px;font-weight:600;line-height:1.45}
 .warnline{margin:-4px 0 12px;font-size:14px;color:#ffd970}
@@ -83,7 +89,7 @@ main{padding:14px max(2.4vw,12px) 28px;animation:in .3s var(--ease)}
 .prog .bar{flex:1;height:8px;border-radius:99px;background:#22305f;overflow:hidden}
 .prog .bar i{display:block;height:100%;width:0;background:var(--up);border-radius:inherit;transition:width .5s var(--ease)}
 ol.check,ul.check{list-style:none;margin:12px 0 0;padding:0;display:grid;gap:4px}
-.check li{display:grid;grid-template-columns:28px minmax(0,1fr) auto;gap:10px;align-items:center;font-size:15px;padding:6px 8px;border-radius:8px}
+.check li{display:grid;grid-template-columns:28px minmax(96px,1fr) fit-content(62%);gap:10px;align-items:center;font-size:15px;padding:6px 8px;border-radius:8px}
 .check li.cur{background:var(--panel2)}
 .check .m{display:grid;place-items:center;width:26px;height:26px;border-radius:50%;background:#26346a;font-size:13px;font-weight:700;color:var(--mute)}
 .check .m svg{width:15px;height:15px}
@@ -137,6 +143,10 @@ input::-webkit-outer-spin-button,input::-webkit-inner-spin-button{-webkit-appear
 .btn.sm{min-height:38px;padding:6px 12px;font-size:14px}
 .calc{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 12px}
 .calc .field{margin-top:12px}
+.calc3{grid-template-columns:repeat(3,minmax(0,1fr));gap:0 8px}
+.calc-mode{margin-top:12px}
+.seg.sm.calc-mode button{flex:1}
+.lot.ok{background:rgba(20,176,122,.14);border-color:rgba(20,176,122,.4)}
 #calcOut:empty{display:none}
 .btn.danger{background:transparent;border-color:#8a2347;color:#ffb3c6}
 .btn.danger:hover{background:#3a1022}
@@ -262,7 +272,7 @@ ol.steps li::marker{color:var(--mute);font-weight:700}
 .toast button{border:0;background:rgba(255,255,255,.15);color:#fff;border-radius:8px;width:30px;height:30px;cursor:pointer;font:inherit;flex:none}
 @keyframes tin{from{opacity:0;transform:translateY(12px)}}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
-@media(max-width:560px){.brand{font-size:16px!important;margin-right:0}.icon-btn{padding:6px 8px!important;min-height:42px}.top .seg button{padding:8px 11px}.chart-bar.rp-bar{flex-wrap:wrap;overflow:visible}.rp-bar .btn,.rp-bar .seg{flex:none}.set-head{flex-wrap:wrap}.set-head h1{order:3;width:100%;font-size:22px}.icon-btn span{display:none}.icon-btn{padding:8px 10px}.chart-bar{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}.chart-bar::-webkit-scrollbar{display:none}.chip{flex:none}.brand{font-size:18px}.top{gap:8px}.mk{order:3;width:100%}.mk button{flex:1}.plan{grid-template-columns:repeat(2,minmax(0,1fr))}#chartWrap{height:62vh;min-height:360px}}
+@media(max-width:560px){.brand{font-size:16px!important;margin-right:0}.icon-btn{padding:6px 8px!important;min-height:42px}.top .seg{order:4;width:100%}.top .seg button{flex:1;padding:5px 0;min-height:38px}.chart-bar.rp-bar{flex-wrap:wrap;overflow:visible}.rp-bar .btn,.rp-bar .seg{flex:none}.set-head{flex-wrap:wrap}.set-head h1{order:3;width:100%;font-size:22px}.icon-btn span{display:none}.icon-btn{padding:8px 10px}.chart-bar{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}.chart-bar::-webkit-scrollbar{display:none}.chip{flex:none}.brand{font-size:18px}.top{gap:8px}.mk{order:3;width:100%}.mk button{flex:1}.plan{grid-template-columns:repeat(2,minmax(0,1fr))}#chartWrap{height:62vh;min-height:360px}}
 </style>
 </head>
 <body>
@@ -272,7 +282,7 @@ ol.steps li::marker{color:var(--mute);font-weight:700}
     <button data-k="XAU"><span class="n">ทอง</span><span class="p" id="pXAU">-</span><span class="badge" id="sXAU">โหลด</span></button>
     <button data-k="BTC"><span class="n">BTC</span><span class="p" id="pBTC">-</span><span class="badge" id="sBTC">โหลด</span></button>
   </nav>
-  <div class="seg" id="tfSeg" aria-label="Timeframe"><button data-k="15m">15m</button><button data-k="5m">5m</button></div>
+  <div class="seg" id="tfSeg" aria-label="Timeframe"><button data-k="4h">4h</button><button data-k="1h">1h</button><button data-k="30m">30m</button><button data-k="15m">15m</button><button data-k="5m">5m</button></div>
   <span class="spacer"></span>
   <a class="icon-btn" id="labLink" href="#lab" aria-label="ฝึกและย้อนดูผล">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="M7 15l4-4 3 3 5-6"/></svg>
@@ -290,6 +300,7 @@ ol.steps li::marker{color:var(--mute);font-weight:700}
 
 <!-- ===== dashboard ===== -->
 <main id="viewDash" class="dash">
+  <div>
   <section class="card chart-card">
     <div class="chart-bar" id="layers" aria-label="เลือกสิ่งที่แสดงบนกราฟ">
       <button class="chip" data-l="htf"><i style="color:#ffffff"></i>โซน 15m</button>
@@ -302,13 +313,26 @@ ol.steps li::marker{color:var(--mute);font-weight:700}
       <button class="chip" data-l="kz"><i style="color:#6e8cff"></i>Killzone</button>
       <button class="chip" data-l="sweep"><i style="color:#f5c400"></i>Sweep</button>
       <button class="chip" data-l="news"><i style="color:#ff4f7f"></i>ข่าว</button>
+      <button class="chip" data-l="oi"><i style="color:#4cc9f0"></i>OI</button>
     </div>
     <div id="chartWrap">
       <div id="chart"></div>
       <div class="loading" id="chartLoad"><span class="spin"></span><span id="chartMsg">กำลังโหลดราคาจาก Binance…</span></div>
     </div>
-    <p class="legend">เส้นทึบคือโครงสร้างหลัก (swing) เส้นประคือโครงสร้างย่อย (internal) กล่องเข้มคือ OB หลัก กล่องจางคือ OB ย่อย กรอบประคือโซนจาก 15m เส้นม่วงคือ high/low ของเมื่อวาน (PDH/PDL) และช่วงเอเชีย แถบพื้นหลังคือช่วง killzone เวลาบนกราฟเป็นเวลาไทย ราคาทองมาจาก Binance อาจต่างจากโบรกราว $1–3</p>
+    <p class="legend">30m 1h 4h ไว้ดูภาพใหญ่ ส่วน checklist แผน และการแจ้งเตือนใช้ 15m กับ 5m เสมอ เส้นทึบคือโครงสร้างหลัก (swing) เส้นประคือโครงสร้างย่อย (internal) กล่องเข้มคือ OB หลัก กล่องจางคือ OB ย่อย กรอบประคือโซนจาก 15m เส้นม่วงคือ high/low ของเมื่อวาน (PDH/PDL) และช่วงเอเชีย เส้นฟ้าด้านล่างคือ OI (จำนวนสัญญาที่ยังเปิดค้างบน Binance) แถบพื้นหลังคือช่วง killzone เวลาบนกราฟเป็นเวลาไทย ราคาทองมาจาก Binance อาจต่างจากโบรกราว $1–3</p>
   </section>
+  <section class="card fp">
+    <div class="fp-head"><h2>Footprint 5m</h2><span class="badge" id="fpStat" hidden></span><button class="btn sm" id="fpBtn" aria-controls="fpBody" aria-expanded="false">เปิดดู</button></div>
+    <div id="fpBody" hidden>
+      <p class="fp-note" id="fpNote" aria-live="polite"></p>
+      <div id="fpWrap">
+        <canvas id="fpCv" role="img" aria-label="ปริมาณซื้อและขายในแต่ละระดับราคาของแท่ง 5 นาที"></canvas>
+        <div class="loading" id="fpLoad"><span class="spin"></span><span id="fpMsg">กำลังโหลดรายการซื้อขายจาก Binance…</span></div>
+      </div>
+      <p class="legend">แต่ละช่องคือปริมาณที่ซื้อขายกันจริงที่ราคานั้น (หน่วย <span id="fpUnit">ออนซ์</span>) ซ้ายแดงคือคนกดขายทันที ขวาเขียวคือคนกดซื้อทันที ตัวเลขเหลืองคือฝั่งนั้นแรงกว่าอีกฝั่งในช่องทแยง 3 เท่าขึ้นไป (เขียวเทียบกับแดงแถวล่าง แดงเทียบกับเขียวแถวบน) กรอบขาวคือราคาที่ซื้อขายมากสุดของแท่ง Δ คือซื้อลบขาย ข้อมูลมาจาก Binance ที่เดียว ไม่ใช่ทั้งตลาด โดยเฉพาะทอง ใช้ดูประกอบตอนราคาแตะ OB ไม่นับใน checklist</p>
+    </div>
+  </section>
+  </div>
 
   <aside>
     <section class="card">
@@ -339,12 +363,19 @@ ol.steps li::marker{color:var(--mute);font-weight:700}
 
     <section class="card">
       <div class="setup-head"><h2>คำนวณ lot เอง</h2><button class="btn sm" id="calcFill" hidden>ใช้ค่าจากแผน</button></div>
+      <div class="seg sm calc-mode" id="calcMode" aria-label="แบบการคำนวณ"><button data-k="r">ตามเงินที่ยอมเสีย</button><button data-k="scalp">Scalp</button></div>
+      <div class="calc calc3" id="scBox" hidden>
+        <div class="field"><label for="scTarget">เป้ากำไร (<span id="scUnit">USC</span>)</label><input id="scTarget" type="number" inputmode="decimal" step="any" min="0"></div>
+        <div class="field"><label for="scN">จำนวนไม้</label><input id="scN" type="number" inputmode="numeric" step="1" min="1"></div>
+        <div class="field"><label for="scLot">lot ต่อไม้</label><input id="scLot" type="number" inputmode="decimal" step="0.01" min="0"></div>
+      </div>
       <div class="calc">
         <div class="field"><label for="cEntry">Entry</label><input id="cEntry" type="number" inputmode="decimal" step="any"></div>
         <div class="field"><label for="cSl">SL</label><input id="cSl" type="number" inputmode="decimal" step="any"></div>
       </div>
       <div class="plan" id="calcOut"></div>
       <div class="lot" id="calcLot"></div>
+      <p class="note" id="scNote" hidden>ยังไม่รวมค่าสเปรด ไม้ที่ชนะจะได้น้อยกว่านี้เล็กน้อย ตั้ง SL ตั้งแต่ตอนกดทุกครั้ง</p>
       <div class="row"><button class="btn" id="calcLog">บันทึกไม้นี้ลงสมุด</button></div>
     </section>
 
@@ -630,6 +661,7 @@ ol.steps li::marker{color:var(--mute);font-weight:700}
 <script src="overlay.js"></script>
 <script src="news.js"></script>
 <script src="app.js"></script>
+<script src="foot.js"></script>
 <script src="journal.js"></script>
 <script src="labels.js"></script>
 <script src="lab.js"></script>

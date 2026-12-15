@@ -102,7 +102,7 @@
   // news lines for the chart: logical index of each USD event on these candles (future events go past the last candle)
   function marks(bars, tf) {
     if (!data || !bars || !bars.length) return [];
-    const sec = tf === '15m' ? 900 : 300, last = bars[bars.length - 1], first = bars[0].t;
+    const sec = window.SMCDraw.SEC[tf], last = bars[bars.length - 1], first = bars[0].t;
     return usd().filter(e => e.t >= first && e.t <= last.t + 40 * sec).map(e => {
       let i;
       if (e.t > last.t) i = bars.length - 1 + (e.t - last.t) / sec;

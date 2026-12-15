@@ -6,7 +6,8 @@
     XAU: { sym: 'XAUUSDT', name: 'ทอง XAUUSD', short: 'ทอง', minBuf: 0.5, gold: true, perLot: () => 100 },
     BTC: { sym: 'BTCUSDT', name: 'BTCUSD', short: 'BTC', minBuf: 15, gold: false, perLot: () => +cfg.btcCs || 1 },
   };
-  const LAYERS = ['htf', 'struct', 'ob', 'fvg', 'eq', 'pd', 'lvl', 'kz', 'sweep', 'news'];
+  const CORE = ['15m', '5m', '1h']; // always loaded: the checklist needs them. 30m and 4h are for looking only, loaded when shown
+  const LAYERS = ['htf', 'struct', 'ob', 'fvg', 'eq', 'pd', 'lvl', 'kz', 'sweep', 'news', 'oi'];
   const $ = id => document.getElementById(id);
   const esc = s => String(s).replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
   const fmt = x => (x == null || isNaN(x) ? '-' : SMC.fmt(x));
@@ -16,7 +17,7 @@
     get(k, d) { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } },
     set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { } },
   };
-  const cfg = Object.assign({ risk: 100, acct: 'cent', btcCs: 1, sound: true, alertForming: false, newsDay: '', newsMode: 'window', tgToken: '', tgChat: '', view: 'XAU', tf: '5m', layers: {}, off: {} }, store.get('smc.cfg', {}));
+  const cfg = Object.assign({ risk: 100, acct: 'cent', btcCs: 1, sound: true, alertForming: false, newsDay: '', newsMode: 'window', tgToken: '', tgChat: '', calcMode: 'r', scTarget: 100, scN: 2, scLot: 0.5, view: 'XAU', tf: '5m', layers: {}, off: {} }, store.get('smc.cfg', {}));
   LAYERS.forEach(l => { if (cfg.layers[l] === undefined) cfg.layers[l] = true; });
   const alerted = store.get('smc.alerted', {});
   // broker price = Binance price + offset (set in settings); the chart itself stays on Binance prices
@@ -31,7 +32,7 @@
   }
   const save = () => store.set('smc.cfg', cfg);
 
-  const S = { data: { XAU: {}, BTC: {} }, ev: {}, err: {}, conf: {}, lastSetLen: 0, firstT: 0, lastView: '' };
+  const S = { data: { XAU: {}, BTC: {} }, ev: {}, err: {}, viewErr: {}, oi: {}, oiErr: '', conf: {}, lastSetLen: 0, firstT: 0, lastView: '' };
 
   // ---------- toasts (ok / info auto-hide, err stays until closed) ----------
   function toast(msg, type = 'info', sticky = type === 'err', action = null) {
@@ -74,15 +75,53 @@
     }
     if (arr.length > 1500) arr.splice(0, arr.length - 1500);
   }
+  // fetch enough candles to cover the time since the last one (phone locked, timeframe not shown for a while), so no gap is left
+  async function update(k, tf) {
+    const d = S.data[k], sym = SYMS[k].sym, last = d[tf] && d[tf][d[tf].length - 1];
+    const need = last ? Math.max(3, Math.ceil((Date.now() / 1000 - last.t) / SMCDraw.SEC[tf]) + 1) : Infinity;
+    if (need >= 1000) d[tf] = await klines(sym, tf, 1000);
+    else merge(d[tf], await klines(sym, tf, need));
+  }
+  // the timeframe on screen when the checklist does not already load it; its errors never touch the checklist
+  async function loadView() {
+    const k = cfg.view, tf = cfg.tf, id = k + tf;
+    if (CORE.includes(tf)) return;
+    try { await update(k, tf); S.viewErr[id] = null; }
+    catch (e) {
+      console.warn(id, e);
+      if (S.viewErr[id] !== e.message && S.data[k][tf]) toast(`${SYMS[k].short} ${tf}: ${e.message}`, 'err');
+      S.viewErr[id] = e.message;
+    }
+  }
+  // open interest for the chart's symbol and timeframe: history (a snapshot at each candle boundary) + the live value
+  async function loadOI() {
+    if (!cfg.layers.oi) return;
+    const k = cfg.view, tf = cfg.tf, sym = SYMS[k].sym, sec = SMCDraw.SEC[tf], now = Date.now() / 1000;
+    const o = S.oi[k + tf] = S.oi[k + tf] || { pts: null, last: 0, at: 0, live: null };
+    try {
+      if (!o.pts || (now > o.last + sec + 20 && now - o.at > 30)) {
+        o.at = now;
+        const a = await getJSON(`${API}/futures/data/openInterestHist?symbol=${sym}&period=${tf}&limit=500`, 'Binance (OI)');
+        // the value stamped T is the OI at time T = at the close of the candle that started at T - one candle
+        o.pts = a.map(x => ({ t: x.timestamp / 1000 - sec, v: +x.sumOpenInterest }));
+        o.last = a.length ? a[a.length - 1].timestamp / 1000 : now;
+      }
+      const L = await getJSON(`${API}/fapi/v1/openInterest?symbol=${sym}`, 'Binance (OI)');
+      o.live = +L.openInterest;
+      S.oiErr = '';
+    } catch (e) {
+      console.warn('oi', e);
+      if (S.oiErr !== e.message) toast(`OI: ${e.message}`, 'err');
+      S.oiErr = e.message;
+    }
+  }
   async function refresh(k) {
-    const d = S.data[k], sym = SYMS[k].sym;
-    await Promise.all(['15m', '5m', '1h'].map(async tf => {
-      if (!d[tf]) d[tf] = await klines(sym, tf, 1000);
-      else merge(d[tf], await klines(sym, tf, 3));
-    }));
+    const d = S.data[k];
+    await Promise.all(CORE.map(tf => update(k, tf)));
     const live = d['5m'][d['5m'].length - 1];
     const E = SMC.evaluate(d['15m'].slice(0, -1), d['5m'].slice(0, -1), { live, minBuffer: SYMS[k].minBuf });
-    E.h1 = SMC.analyze(d['1h'].slice(0, -1)).swing.trend;
+    E.H1 = SMC.analyze(d['1h'].slice(0, -1));
+    E.h1 = E.H1.swing.trend;
     E.price = live.c;
     S.ev[k] = E;
     checkAlert(k, E);
@@ -122,17 +161,34 @@
   const chart = LightweightCharts.createChart($('chart'), SMCDraw.chartOptions());
   const series = chart.addCandlestickSeries(SMCDraw.candleOptions);
   const overlay = SMCDraw.attachOverlay(chart, series);
+  // OI: a line in the bottom fifth of the chart, on its own hidden scale; the candles move up to make room
+  const oiFmt = v => (v >= 1e6 ? `${(v / 1e6).toFixed(2)}M` : v >= 1e3 ? `${(v / 1e3).toFixed(1)}K` : v.toFixed(0));
+  const oiSeries = chart.addLineSeries({ priceScaleId: 'oi', color: '#4cc9f0', lineWidth: 2, priceLineVisible: false, lastValueVisible: true, title: 'OI',
+    crosshairMarkerVisible: false, priceFormat: { type: 'custom', formatter: oiFmt, minMove: 0.001 } });
+  chart.priceScale('oi').applyOptions({ scaleMargins: { top: 0.8, bottom: 0.02 } });
+  let oiKey = '', oiOn = null;
   let planLines = [], planKey = '', markKey = '';
+
+  let viewA = { key: '', A: null };
+  function analysisFor(k, tf, bars, E) {
+    if (tf === '5m') return E.L;
+    if (tf === '15m') return E.H;
+    if (tf === '1h') return E.H1;
+    const key = `${k}${tf}|${bars[0].t}|${bars[bars.length - 1].t}`; // closed candles only, so it changes once per candle
+    if (viewA.key !== key) viewA = { key, A: SMC.analyze(bars.slice(0, -1)) };
+    return viewA.A;
+  }
 
   function render() {
     const k = cfg.view, tf = cfg.tf, bars = S.data[k][tf], E = S.ev[k];
     renderTiles();
     if (!bars || !E) {
-      const err = S.err[k];
+      const err = (!E && S.err[k]) || S.viewErr[k + tf];
       $('chartLoad').hidden = false;
       $('chartLoad').classList.toggle('err', !!err);
       $('chartLoad').querySelector('.spin').hidden = !!err;
       $('chartMsg').textContent = err ? `ดึงราคาไม่ได้: ${err} (จะลองใหม่เองทุก 15 วินาที)` : 'กำลังโหลดราคาจาก Binance…';
+      renderPanel(); // the checklist does not depend on the chart's timeframe
       return;
     }
     $('chartLoad').hidden = true;
@@ -153,7 +209,7 @@
       series.update(bar(bars[n - 1]));
     }
     S.lastSetLen = n; S.firstT = bars[0].t;
-    const A = tf === '15m' ? E.H : E.L;
+    const A = analysisFor(k, tf, bars, E);
     const marks = cfg.layers.sweep ? SMCDraw.sweepMarkers(A, bars) : [];
     const mk = JSON.stringify(marks);
     if (mk !== markKey) { series.setMarkers(marks); markKey = mk; }
@@ -169,12 +225,29 @@
       planKey = pk;
     }
     $('layers').querySelector('[data-l=htf]').hidden = tf !== '5m';
+    $('layers').querySelector('[data-l=kz]').hidden = tf === '4h';
+    drawOI(k, tf, bars);
     const scene = SMCDraw.sceneFor({ A, E, bars, hbars: S.data[k]['15m'], tf, L: cfg.layers });
     if (cfg.layers.news && window.SMCNews) scene.news = window.SMCNews.marks(bars, tf);
     overlay.set(scene);
     renderPanel();
+    if (window.SMCFoot) window.SMCFoot.sync();
   }
 
+
+  function drawOI(k, tf, bars) {
+    const on = !!cfg.layers.oi, o = S.oi[k + tf];
+    if (on !== oiOn) { series.priceScale().applyOptions({ scaleMargins: { top: 0.08, bottom: on ? 0.24 : 0.08 } }); oiOn = on; }
+    const key = on && o && o.pts ? `${k}${tf}|${o.last}|${o.live}|${bars[bars.length - 1].t}` : 'off';
+    if (key === oiKey) return;
+    oiKey = key;
+    if (key === 'off') { oiSeries.setData([]); return; }
+    // only times that have a candle: an extra time would shift the bar indexes the SMC drawings are placed by
+    const have = new Set(bars.map(x => x.t)), lastT = bars[bars.length - 1].t;
+    const pts = o.pts.filter(p => p.t < lastT && have.has(p.t)).map(p => ({ time: p.t + TH, value: p.v }));
+    if (o.live != null) pts.push({ time: lastT + TH, value: o.live });
+    oiSeries.setData(pts);
+  }
 
   // ---------- panel ----------
   const NAMES = { bias: 'ทิศ 15m', zone: 'ราคาอยู่ฝั่งถูก/แพง', sweep: 'Sweep บน 5m', choch: 'CHoCH กลับตามทิศ (5m)', ob: 'Order Block (+FVG)', retest: 'ราคาแตะ OB', rr: 'RR อย่างน้อย 1:2' };
@@ -260,7 +333,7 @@
     if (k === 'BTC') {
       rows.push(['Funding rate (8 ชม.)', c.funding != null ? `${(c.funding * 100).toFixed(4)}% ${c.funding > 0.0005 ? '(long แออัด)' : c.funding < -0.0003 ? '(short แออัด)' : '(ปกติ)'}` : '-']);
       rows.push(['Long/Short บัญชีรายย่อย', c.ls != null ? `${c.ls.toFixed(2)} ${c.ls > 2 ? '(คน long เยอะ)' : c.ls < 0.8 ? '(คน short เยอะ)' : ''}` : '-']);
-      rows.push(['OI เปลี่ยนใน 1 ชม.', c.oiChg != null ? `${c.oiChg > 0 ? '+' : ''}${c.oiChg.toFixed(2)}%` : '-']);
+      rows.push(['OI 1 ชม.', oiRead('BTC')]);
       if (c.opt) {
         rows.push([`Max pain (หมดอายุ ${c.opt.exp})`, fmt(c.opt.mp)]);
         rows.push(['Put ก้อนใหญ่', c.opt.puts.map(fmt).join(', ')]);
@@ -268,23 +341,40 @@
       }
     } else {
       rows.push(['DXY (มักสวนทางกับทอง)', '<a href="https://www.tradingview.com/chart/?symbol=TVC%3ADXY" target="_blank" rel="noopener">เปิดใน TradingView</a>']);
+      rows.push(['OI 1 ชม.', oiRead('XAU')]);
       rows.push(['Funding XAUUSDT', c.xauFunding != null ? `${(c.xauFunding * 100).toFixed(4)}%` : '-']);
     }
     $('conf').innerHTML = rows.map(([a, b]) => `<span>${a}</span><span>${b}</span>`).join('');
   }
 
+  // OI change over the last hour read with the price change over the same hour (the usual four cases)
+  function oiRead(k) {
+    const o = S.conf.oi && S.conf.oi[k], b = S.data[k]['5m'];
+    if (!o || !b) return '-';
+    const i = b.findIndex(x => x.t >= o.t0), p0 = i >= 0 ? b[i].o : null, p1 = b[b.length - 1].c;
+    const d = o.chg, dp = p0 ? (p1 / p0 - 1) * 100 : 0, oiTxt = `${d > 0 ? '+' : ''}${d.toFixed(2)}%`;
+    if (Math.abs(d) < 0.1) return `${oiTxt} ทรงตัว`;
+    const up = dp >= 0.05, dn = dp <= -0.05;
+    const why = !up && !dn ? (d > 0 ? 'ราคาทรงตัวแต่มีคนเปิดสัญญาเพิ่ม' : 'ราคาทรงตัว คนปิดสัญญาออก')
+      : d > 0 ? (up ? 'ราคาขึ้น + เปิดสัญญาเพิ่ม = มีคนเปิด long ใหม่' : 'ราคาลง + เปิดสัญญาเพิ่ม = มีคนเปิด short ใหม่')
+        : (up ? 'ราคาขึ้น + ปิดสัญญา = short โดนบีบปิด' : 'ราคาลง + ปิดสัญญา = long ยอมตัดขาดทุน');
+    return `${oiTxt} · ${why}`;
+  }
+
   // ---------- confirmations ----------
   async function loadConf() {
     try {
-      const [pi, ls, oi, px] = await Promise.all([
+      const [pi, ls, oi, px, xoi] = await Promise.all([
         getJSON(`${API}/fapi/v1/premiumIndex?symbol=BTCUSDT`, 'Binance'),
         getJSON(`${API}/futures/data/globalLongShortAccountRatio?symbol=BTCUSDT&period=5m&limit=1`, 'Binance'),
         getJSON(`${API}/futures/data/openInterestHist?symbol=BTCUSDT&period=5m&limit=13`, 'Binance'),
         getJSON(`${API}/fapi/v1/premiumIndex?symbol=XAUUSDT`, 'Binance'),
+        getJSON(`${API}/futures/data/openInterestHist?symbol=XAUUSDT&period=5m&limit=13`, 'Binance'),
       ]);
+      const hour = a => ({ chg: (a[a.length - 1].sumOpenInterest / a[0].sumOpenInterest - 1) * 100, t0: a[0].timestamp / 1000 });
+      S.conf.oi = { BTC: hour(oi), XAU: hour(xoi) };
       S.conf.funding = +pi.lastFundingRate;
       S.conf.ls = +ls[0].longShortRatio;
-      S.conf.oiChg = (oi[oi.length - 1].sumOpenInterest / oi[0].sumOpenInterest - 1) * 100;
       S.conf.xauFunding = +px.lastFundingRate;
     } catch (e) { console.warn('conf', e); }
     renderPanel();
@@ -362,7 +452,36 @@
   }
 
   // ---------- manual lot calculator (broker prices) ----------
+  // scalp mode: a fixed profit target with a fixed lot. Shows what one stop-out costs, counted in winning trades.
+  function scalpCalc() {
+    const k = cfg.view, e = parseFloat($('cEntry').value), sl = parseFloat($('cSl').value), unit = cfg.acct === 'cent' ? 'USC' : 'USD';
+    const n = Math.max(1, Math.round(+cfg.scN || 0)), per = +cfg.scLot || 0, lots = Math.round(n * per * 100) / 100, tgt = +cfg.scTarget || 0;
+    const v = SYMS[k].perLot(); // money per $1 move per 1 lot
+    const box = $('calcLot');
+    if (!(lots > 0) || !(tgt > 0)) { $('calcOut').innerHTML = ''; box.className = 'lot'; box.textContent = 'ใส่เป้ากำไร จำนวนไม้ และ lot ต่อไม้'; return; }
+    if (!(e > 0) || !(sl > 0) || e === sl) {
+      $('calcOut').innerHTML = ''; box.className = 'lot';
+      box.innerHTML = `${n} ไม้ × ${per.toFixed(2)} = <b>${lots.toFixed(2)} lot</b> ราคาต้องวิ่ง <b>$${fmt(tgt / (lots * v))}</b> ถึงได้ +${esc(tgt)} ${unit} ใส่ Entry กับ SL เพื่อดูว่าถ้าโดน SL จะเสียเท่าไหร่`;
+      return;
+    }
+    const buy = sl < e, d = Math.abs(e - sl), move = tgt / (lots * v), tp = buy ? e + move : e - move;
+    const loss = d * lots * v, wins = loss / tgt, need = loss / (loss + tgt);
+    const maxLots = Math.floor(1.5 * tgt / (d * v) * 100) / 100, maxPer = Math.floor(maxLots / n * 100) / 100;
+    $('calcOut').innerHTML = [['ฝั่ง', buy ? 'BUY' : 'SELL', ''], [`TP ที่ +${tgt}`, fmt(tp), 'tp'], ['ถ้าโดน SL', `−${Math.round(loss).toLocaleString()}`, 'sl'],
+      ['แพ้ 1 ไม้ = กำไร', `${wins.toFixed(1)} ไม้`, ''], ['ต้องชนะอย่างน้อย', `${Math.round(need * 100)}%`, ''], ['lot รวมไม่ควรเกิน', maxLots >= 0.01 ? maxLots.toFixed(2) : '-', '']]
+      .map(([a, b, c]) => `<div class="${c}"><small>${a}</small><b>${b}</b></div>`).join('');
+    const ok = wins <= 1.5;
+    box.className = `lot${ok ? ' ok' : ''}`;
+    box.innerHTML = ok
+      ? `โดน SL เสีย ${Math.round(loss).toLocaleString()} ${unit} เท่ากับกำไร ${wins.toFixed(1)} ไม้ <b>ยอมรับได้</b>`
+      : `โดน SL เสีย <b>${Math.round(loss).toLocaleString()} ${unit}</b> เท่ากับกำไร <b>${wins.toFixed(1)} ไม้</b> ต้องชนะ ${Math.round(need * 100)}% ขึ้นไปถึงจะไม่ขาดทุน `
+        + (maxPer >= 0.01 ? `ลดเหลือ <b>${n} ไม้ × ${maxPer.toFixed(2)} lot</b> หรือตั้ง SL ให้ใกล้ขึ้น` : `SL ไกลเกินไปสำหรับเป้านี้ <b>ข้ามไม้นี้</b> หรือตั้ง SL ให้ใกล้ขึ้น`);
+  }
   function calc() {
+    const scalp = cfg.calcMode === 'scalp';
+    $('scBox').hidden = !scalp; $('scNote').hidden = !scalp; $('scUnit').textContent = cfg.acct === 'cent' ? 'USC' : 'USD';
+    if (scalp) return scalpCalc();
+    $('calcLot').className = 'lot';
     const k = cfg.view, e = parseFloat($('cEntry').value), sl = parseFloat($('cSl').value);
     if (!(e > 0) || !(sl > 0) || e === sl) {
       $('calcOut').innerHTML = '';
@@ -374,6 +493,8 @@
       .map(([a, b, c]) => `<div class="${c}"><small>${a}</small><b>${b}</b></div>`).join('');
     $('calcLot').innerHTML = lotFor(k, d);
   }
+
+  const showView = () => { Promise.all([loadView(), loadOI()]).then(render); };
 
   // ---------- settings ----------
   function seg(id, get, set) {
@@ -426,8 +547,13 @@
       try { await telegram('ทดสอบจาก SMC Desk ✅'); toast('ส่ง Telegram สำเร็จ', 'ok'); }
       catch (e) { toast(`ส่งไม่สำเร็จ: ${e.message}`, 'err'); }
     }));
-    seg('symSeg', () => cfg.view, v => { if (v !== cfg.view) { $('cEntry').value = ''; $('cSl').value = ''; } cfg.view = v; save(); render(); });
+    seg('symSeg', () => cfg.view, v => { if (v !== cfg.view) { $('cEntry').value = ''; $('cSl').value = ''; } cfg.view = v; save(); render(); showView(); });
     ['cEntry', 'cSl'].forEach(id => $(id).addEventListener('input', calc));
+    ['scTarget', 'scN', 'scLot'].forEach(id => {
+      $(id).value = cfg[id];
+      $(id).addEventListener('input', () => { cfg[id] = $(id).value; save(); calc(); });
+    });
+    seg('calcMode', () => cfg.calcMode, v => { cfg.calcMode = v; save(); calc(); });
     const snapshot = k => { const E = S.ev[k]; return E ? Object.fromEntries(Object.entries(E.items).map(([c, v]) => [c, !!v.ok])) : {}; };
     $('planLog').addEventListener('click', () => {
       const k = cfg.view, P = S.ev[k]?.plan; if (!P || !window.SMCJournal) return;
@@ -437,6 +563,10 @@
       const k = cfg.view, e = parseFloat($('cEntry').value), sl = parseFloat($('cSl').value);
       if (!window.SMCJournal) return;
       const ok = e > 0 && sl > 0 && e !== sl, buy = sl < e;
+      if (cfg.calcMode === 'scalp') { // the scalp target and the lots he actually uses
+        const lots = Math.round(Math.max(1, Math.round(+cfg.scN || 0)) * (+cfg.scLot || 0) * 100) / 100, move = lots > 0 ? (+cfg.scTarget || 0) / (lots * SYMS[k].perLot()) : 0;
+        return window.SMCJournal.newFrom({ sym: k, side: ok ? (buy ? 'BUY' : 'SELL') : 'BUY', entry: ok ? e : null, sl: ok ? sl : null, tp: ok && move ? (buy ? e + move : e - move) : null, lot: lots || null, checks: snapshot(k) });
+      }
       window.SMCJournal.newFrom({ sym: k, side: ok ? (buy ? 'BUY' : 'SELL') : 'BUY', entry: ok ? e : null, sl: ok ? sl : null, tp: ok ? (buy ? e + 2 * (e - sl) : e - 2 * (sl - e)) : null, lot: ok ? lotNum(k, Math.abs(e - sl)) : null, checks: snapshot(k) });
     });
     $('calcFill').addEventListener('click', () => {
@@ -455,11 +585,12 @@
         toast(`ตั้งส่วนต่าง${SYMS[k].short}เป็น ${cfg.off[k] > 0 ? '+' : ''}${cfg.off[k].toFixed(2)} แล้ว`, 'ok');
       });
     }
-    seg('tfSeg', () => cfg.tf, v => { cfg.tf = v; save(); render(); });
+    seg('tfSeg', () => cfg.tf, v => { cfg.tf = v; save(); render(); showView(); });
     const paintLayers = () => [...$('layers').children].forEach(x => { x.classList.toggle('on', !!cfg.layers[x.dataset.l]); x.setAttribute('aria-pressed', !!cfg.layers[x.dataset.l]); });
     $('layers').addEventListener('click', e => {
       const b = e.target.closest('button'); if (!b) return;
       cfg.layers[b.dataset.l] = !cfg.layers[b.dataset.l]; save(); paintLayers(); render();
+      if (b.dataset.l === 'oi' && cfg.layers.oi) showView();
     });
     paintLayers();
   }
@@ -480,17 +611,17 @@
 
   // ---------- loop ----------
   async function tick() {
-    await Promise.all(Object.keys(SYMS).map(async k => {
+    await Promise.all([loadView(), loadOI(), ...Object.keys(SYMS).map(async k => {
       try { await refresh(k); S.err[k] = null; }
       catch (e) {
         console.warn(k, e);
         if (S.err[k] !== e.message && S.ev[k]) toast(`${SYMS[k].short}: ${e.message}`, 'err');
         S.err[k] = e.message;
       }
-    }));
+    })]);
     render();
   }
-  window.SMCDesk = { $, esc, fmt, toast, SYMS, NAMES, cfg, adj, lotNum, renderPanel };
+  window.SMCDesk = { $, esc, fmt, toast, SYMS, NAMES, cfg, save, adj, lotNum, renderPanel, bars: (k, tf) => S.data[k][tf], plan: k => S.ev[k]?.plan };
   bindSettings();
   if (window.SMCNews) window.SMCNews.onChange(() => { if (!$('viewDash').hidden) render(); });
   route();

@@ -9,6 +9,7 @@
   'use strict';
   const FONT = '"Leelawadee UI","Segoe UI",sans-serif';
   const TH = 7 * 3600;
+  const SEC = { '5m': 300, '15m': 900, '30m': 1800, '1h': 3600, '4h': 14400 }; // chart timeframes
 
   // ---------- New York clock (DST-safe; offsets are whole hours, so cache per hour) ----------
   const nyParts = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', weekday: 'short', year: 'numeric', month: '2-digit', day: '2-digit', hour: 'numeric', hourCycle: 'h23' });
@@ -62,14 +63,15 @@
   }
 
   /* Scene for one chart.
-   * A     = analysis of the chart's timeframe (E.L for 5m, E.H for 15m); its indexes start at bars[off]
+   * A     = analysis of the chart's timeframe (E.L for 5m, E.H for 15m, its own for 30m and up); its indexes start at bars[off]
    * E     = evaluate() result (for the 15m zones on a 5m chart)
    * bars  = the candles on the chart; hbars = the 15m candles E.H was computed on
    * L     = layer switches { htf, struct, ob, fvg, eq, pd, lvl, kz } */
   function sceneFor({ A, E, bars, hbars, off = 0, tf, L }) {
     const boxes = [], lines = [], marks = [], bands = [];
-    const at = t => idxOf(bars, t);
-    if (L.kz) {
+    // the candle that contains time t (on 30m and up a 15m time can fall inside a candle)
+    const at = t => { const i = idxOf(bars, t); return i > 0 && bars[i].t > t ? i - 1 : i; };
+    if (L.kz && tf !== '4h') { // a 4h candle is longer than a killzone
       let cur = null;
       bars.forEach((b, i) => {
         const n = kzName(b.t);
@@ -241,5 +243,5 @@
   });
   const candleOptions = { upColor: '#14b07a', downColor: '#E40046', borderVisible: false, wickUpColor: '#14b07a', wickDownColor: '#E40046' };
 
-  root.SMCDraw = { FONT, TH, ny, tradingDay, kzName, goldClosedAt, dailyLevels, idxOf, sceneFor, sweepMarkers, attachOverlay, chartOptions, candleOptions };
+  root.SMCDraw = { FONT, TH, SEC, ny, tradingDay, kzName, goldClosedAt, dailyLevels, idxOf, sceneFor, sweepMarkers, attachOverlay, chartOptions, candleOptions };
 })(typeof self !== 'undefined' ? self : this);
